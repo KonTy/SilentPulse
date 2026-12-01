@@ -14,9 +14,9 @@ Repo: https://github.com/KonTy/SilentPulse.git
 Binaries: https://github.com/KonTy/SilentPulse/releases/download/release-%v/SilentPulse-v%v-noAnalytics-release.apk
 
 Builds:
-  - versionName: 1.1.0
-    versionCode: 21
-    commit: release-1.1.0
+  - versionName: 1.1.1
+    versionCode: 22
+    commit: release-1.1.1
     subdir: presentation
     submodules: true
     gradle:
@@ -40,5 +40,5 @@ AntiFeatures:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^release-
-CurrentVersion: 1.1.0
-CurrentVersionCode: 21
+CurrentVersion: 1.1.1
+CurrentVersionCode: 22
