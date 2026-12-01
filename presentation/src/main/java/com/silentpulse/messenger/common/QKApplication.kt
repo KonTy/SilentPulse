@@ -22,9 +22,12 @@ package com.silentpulse.messenger.common
 import android.app.Application
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.silentpulse.messenger.BuildConfig
 import com.silentpulse.messenger.common.util.FileLoggingTree
 import com.silentpulse.messenger.common.util.MetadataDebugTree
+import com.silentpulse.messenger.common.util.StartupCacheGuard
 import com.silentpulse.messenger.injection.AppComponentManager
 import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.manager.AnalyticsManager
@@ -48,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.io.File
 import javax.inject.Inject
 
 class QKApplication : Application(), HasAndroidInjector {
@@ -74,6 +78,8 @@ class QKApplication : Application(), HasAndroidInjector {
     override fun onCreate() {
         super.onCreate()
 
+        val cacheRecovered = installStartupCacheGuard()
+
         AppComponentManager.init(this)
         appComponent.inject(this)
         systemNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -83,6 +89,7 @@ class QKApplication : Application(), HasAndroidInjector {
             setupUncaughtExceptionHandler()
             Timber.i("app_started version=${BuildConfig.VERSION_NAME} sdk=${Build.VERSION.SDK_INT}")
         }
+        if (cacheRecovered) Timber.w("startup_cache_recovered")
 
         Realm.init(this)
         if (!BuildConfig.DEBUG) RealmLog.setLevel(LogLevel.OFF)
@@ -119,6 +126,25 @@ class QKApplication : Application(), HasAndroidInjector {
         }
     }
 
+    /**
+     * Wipes cacheDir/codeCacheDir after a crashed or repeatedly unfinished start, so a corrupt
+     * cache entry can't crash-loop the app until the user clears the cache by hand.
+     */
+    private fun installStartupCacheGuard(): Boolean {
+        val guard = StartupCacheGuard(
+            stateDir = File(noBackupFilesDir, "startup-guard"),
+            cacheDirs = listOf(cacheDir, codeCacheDir)
+        )
+        val recovered = guard.onProcessStart()
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            guard.recordCrash()
+            defaultHandler?.uncaughtException(thread, throwable)
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ guard.markHealthy() }, STARTUP_HEALTHY_DELAY_MS)
+        return recovered
+    }
+
     private fun setupUncaughtExceptionHandler() {
         if (!BuildConfig.DEBUG) return
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -134,6 +160,10 @@ class QKApplication : Application(), HasAndroidInjector {
 
     override fun androidInjector(): AndroidInjector<Any> {
         return androidInjector
+    }
+
+    private companion object {
+        const val STARTUP_HEALTHY_DELAY_MS = 10_000L
     }
 
 }
