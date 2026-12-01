@@ -159,15 +159,21 @@ Before adding ANY new dependency:
 | APK glob `*.apk` matches nothing in release step | Release build failed silently | Check the `assembleNoAnalyticsRelease` step above it |
 | Node.js 20 action warning becomes error (after Jun 2026) | Outdated action runtime | `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true` is set in the workflow env |
 
-### Signing secrets (for production releases)
+### Release signing: never in CI
 
-Set these in **Settings → Secrets and variables → Actions** on the repo:
+**Never add signing secrets** (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+`KEY_ALIAS`, `KEY_PASSWORD`) to this repository or any CI service. Any code a
+workflow runs can read its secrets and send them out. That includes a
+compromised action and a changed workflow file. While they are unset, the
+workflow signs with a throwaway debug keystore. Those APKs are for testing
+only and are never released.
 
-| Secret | Value |
-|---|---|
-| `KEYSTORE_BASE64` | `base64 -w0 release.jks` output |
-| `KEYSTORE_PASSWORD` | Keystore password |
-| `KEY_ALIAS` | Key alias inside the keystore |
-| `KEY_PASSWORD` | Key password |
+Release signing is local only:
 
-If secrets are absent the workflow falls back to a debug keystore so builds always succeed.
+1. The key is in `/mnt/development/keys/silentpulse/` (cert SHA-256 in
+   `cert-sha256.txt`). It never goes into a repository or a session artifact.
+2. Run `SILENTPULSE_SIGNING_PROPERTIES=/mnt/development/keys/silentpulse/signing.properties ./gradlew :presentation:assembleNoAnalyticsRelease`.
+3. Verify with `apksigner verify --print-certs` and
+   `scripts/verify-reproducible-build.sh`. Upload the signed APK to the GitHub
+   release yourself. F-Droid rebuilds from source and checks the result
+   against it (see `fdroid/README.md`).
