@@ -29,6 +29,10 @@ set(SOURCE_FILES
 )
 
 # ── Include ggml via FetchContent (bundled copy in the submodule) ─────────────
+# OpenMP off: clang embeds absolute source paths in OpenMP location strings,
+# ignoring -ffile-prefix-map, which makes libggml-cpu.so path-dependent.
+# ggml falls back to its own pthread pool, and libomp.so is no longer bundled.
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 include(FetchContent)
 FetchContent_Declare(ggml SOURCE_DIR "${WHISPER_ROOT}/ggml")
 FetchContent_MakeAvailable(ggml)
