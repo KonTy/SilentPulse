@@ -8,14 +8,12 @@ import java.util.concurrent.CancellationException
 
 /**
  * [retryable] failures mean the provider could not be reached or answered from its side (offline,
- * DNS, TLS, timeouts, blocking, rate limits, 5xx). Such a watchlist may be saved unverified: [verified] holds
- * every quote confirmed before the failure. Other failures reject the ticker itself.
+ * DNS, TLS, timeouts, blocking, rate limits, 5xx); they say nothing about the ticker. Other failures reject it.
  */
 class StockVerificationException(
     val symbol: String,
     cause: IOException,
-    val retryable: Boolean = false,
-    val verified: Map<String, StockQuote> = emptyMap()
+    val retryable: Boolean = false
 ) : IOException("Stock verification failed", cause)
 
 class StockWatchlistVerifier(private val fetch: (String) -> StockQuote) {
@@ -35,10 +33,7 @@ class StockWatchlistVerifier(private val fetch: (String) -> StockQuote) {
                     throw CancellationException("Stock verification interrupted").apply { initCause(failure) }
                 }
                 // Stop at the first unreachable request: offline, every further request would only wait too.
-                val retryable = isRetryable(failure)
-                val verified = if (retryable) unique.mapNotNull { s -> (result[s] ?: existing[s])?.let { s to it } }.toMap()
-                else emptyMap()
-                throw StockVerificationException(symbol, failure, retryable, verified)
+                throw StockVerificationException(symbol, failure, isRetryable(failure))
             }
             if (quote.symbol != symbol) throw StockVerificationException(symbol, IOException("Mismatched instrument"))
             result[symbol] = quote
@@ -55,12 +50,18 @@ class StockWatchlistVerifier(private val fetch: (String) -> StockQuote) {
     }
 }
 
-/** What an unverified save stores: confirmed quotes are cached, the rest wait for the widget worker. */
-object StockUnverifiedSave {
-    data class Plan(val fetched: Set<String>, val unverified: List<String>)
+enum class StockVerificationFailureAction { ADD_EMPTY, KEEP_EXISTING, REJECT_TICKER }
 
-    fun plan(symbols: List<String>, existing: Set<String>, verified: Map<String, StockQuote>): Plan = Plan(
-        fetched = verified.keys.filterNotTo(LinkedHashSet()) { it in existing },
-        unverified = symbols.distinct().filterNot(verified::containsKey)
-    )
+/**
+ * Adding the widget never depends on the network: the configure screen places it from the start and an
+ * unreachable quote service leaves a new widget with no stocks saved, or an existing watchlist unchanged.
+ */
+object StockWidgetConfigureFlow {
+    fun placesWidgetOnExit(ownWidget: Boolean): Boolean = ownWidget
+
+    fun onVerificationFailure(failure: StockVerificationException, configured: Boolean) = when {
+        !failure.retryable -> StockVerificationFailureAction.REJECT_TICKER
+        configured -> StockVerificationFailureAction.KEEP_EXISTING
+        else -> StockVerificationFailureAction.ADD_EMPTY
+    }
 }

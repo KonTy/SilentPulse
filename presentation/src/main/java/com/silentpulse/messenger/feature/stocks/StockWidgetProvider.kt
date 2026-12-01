@@ -90,7 +90,7 @@ class StockWidgetProvider : AppWidgetProvider() {
             val entries = settings?.symbols.orEmpty().map(cache::load)
             val checked = entries.map { it.attemptedAt }.filter { it > 0 }.minOrNull()
             val status = when (StockWidgetDisplay.status(settings != null, entries, StockNetwork.isOnline(context))) {
-                StockWidgetStatus.CONFIGURE -> context.getString(R.string.stock_configure_title)
+                StockWidgetStatus.NO_STOCKS -> context.getString(R.string.stock_no_stocks)
                 StockWidgetStatus.WAITING_FOR_NETWORK -> context.getString(R.string.stock_waiting_network)
                 StockWidgetStatus.UNAVAILABLE -> context.getString(R.string.stock_status_unavailable)
                 StockWidgetStatus.PENDING -> context.getString(R.string.stock_pending)

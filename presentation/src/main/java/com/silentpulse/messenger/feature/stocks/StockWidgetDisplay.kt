@@ -4,7 +4,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
-enum class StockWidgetStatus { CONFIGURE, WAITING_FOR_NETWORK, UNAVAILABLE, PENDING, CHECKED }
+enum class StockWidgetStatus { NO_STOCKS, WAITING_FOR_NETWORK, UNAVAILABLE, PENDING, CHECKED }
 
 object StockWidgetDisplay {
     const val LIGHT_TEXT = 0xff202124.toInt()
@@ -22,7 +22,7 @@ object StockWidgetDisplay {
 
     /** A watchlist saved offline has no quotes yet; say that the network is missing, not that quotes failed. */
     fun status(configured: Boolean, entries: List<CachedStockQuote>, online: Boolean): StockWidgetStatus = when {
-        !configured -> StockWidgetStatus.CONFIGURE
+        !configured -> StockWidgetStatus.NO_STOCKS
         !online && entries.any { it.quote == null } -> StockWidgetStatus.WAITING_FOR_NETWORK
         entries.any { it.failed } -> StockWidgetStatus.UNAVAILABLE
         entries.none { it.attemptedAt > 0 } || entries.any { it.quote == null } -> StockWidgetStatus.PENDING

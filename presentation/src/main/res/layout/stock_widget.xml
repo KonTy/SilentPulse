@@ -23,7 +23,7 @@
             android:paddingEnd="0dp"
             android:ellipsize="end"
             android:maxLines="2"
-            android:text="@string/stock_configure_title"
+            android:text="@string/stock_no_stocks"
             android:textColor="#202124"
             android:textSize="10sp" />
 

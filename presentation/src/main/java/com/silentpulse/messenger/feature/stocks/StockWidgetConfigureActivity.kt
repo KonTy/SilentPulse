@@ -49,12 +49,15 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
         AndroidInjection.inject(this)
         super.onCreate(savedInstanceState)
         presetPending = savedInstanceState?.getBoolean("imported_preset_pending") ?: false
-        setResult(RESULT_CANCELED)
         widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (!StockWidgetProvider.isOwnWidget(this, widgetId)) {
+        if (!StockWidgetConfigureFlow.placesWidgetOnExit(StockWidgetProvider.isOwnWidget(this, widgetId))) {
+            setResult(RESULT_CANCELED)
             reportInvalidWidget()
             return
         }
+        // Back, Cancel or a failed verification still places the widget; unsaved it shows "No stocks saved".
+        placeWidget()
+        StockWidgetProvider.updateWidget(this, widgetId)
         setContentView(R.layout.stock_widget_configure_activity)
         binding = StockWidgetConfigureActivityBinding.bind(findViewById(R.id.stock_configure_root))
         title = getString(R.string.stock_configure_title)
@@ -188,7 +191,6 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
 
         if (StockWidgetPreferences(this).updateAppearance(widgetId, appearance())) {
             StockWidgetProvider.updateWidget(this, widgetId)
-            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         }
     }
 
@@ -302,8 +304,12 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
                     reportInvalidWidget()
                     return@launch
                 }
-                if (failure.retryable) offerUnverifiedSave(groups, symbols, existing, failure)
-                else rejectTicker(failure.symbol)
+                val configured = StockWidgetPreferences(this@StockWidgetConfigureActivity).load(widgetId) != null
+                when (StockWidgetConfigureFlow.onVerificationFailure(failure, configured)) {
+                    StockVerificationFailureAction.ADD_EMPTY -> offerEmptyWidget()
+                    StockVerificationFailureAction.KEEP_EXISTING -> reportUnchanged()
+                    StockVerificationFailureAction.REJECT_TICKER -> rejectTicker(failure.symbol)
+                }
             } finally {
                 setVerifying(false)
             }
@@ -311,22 +317,22 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
     }
 
     /** Offline or a provider outage must not stop the widget from being placed. */
-    private fun offerUnverifiedSave(
-        groups: List<StockGroup>,
-        symbols: List<String>,
-        existing: Map<String, StockQuote>,
-        failure: StockVerificationException
-    ) {
-        val plan = StockUnverifiedSave.plan(symbols, existing.keys, failure.verified)
+    private fun offerEmptyWidget() {
         binding.stockValidation.text = getString(R.string.stock_offline_title)
         verificationDialog = AlertDialog.Builder(this)
             .setTitle(R.string.stock_offline_title)
-            .setMessage(getString(R.string.stock_offline_message, plan.unverified.joinToString(", ")))
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.stock_save_unverified) { _, _ ->
-                Toast.makeText(this, R.string.stock_saved_unverified, Toast.LENGTH_LONG).show()
-                save(groups, failure.verified, plan.fetched)
-            }
+            .setMessage(R.string.stock_offline_message)
+            .setNegativeButton(R.string.stock_keep_editing, null)
+            .setPositiveButton(R.string.stock_add_empty) { _, _ -> finish() }
+            .show()
+    }
+
+    private fun reportUnchanged() {
+        binding.stockValidation.text = getString(R.string.stock_offline_title)
+        verificationDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.stock_offline_title)
+            .setMessage(R.string.stock_offline_unchanged)
+            .setPositiveButton(android.R.string.ok, null)
             .show()
     }
 
@@ -363,8 +369,12 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
         fetched.forEach { symbol -> cache.save(symbol, CachedStockQuote(quotes.getValue(symbol), now, now)) }
         StockWidgetProvider.updateWidget(this, widgetId)
         StockWidgetWorker.requestRefresh(this, widgetId)
-        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+        placeWidget()
         finish()
+    }
+
+    private fun placeWidget() {
+        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
     }
 
     override fun onDestroy() {

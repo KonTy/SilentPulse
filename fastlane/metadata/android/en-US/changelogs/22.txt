@@ -1,5 +1,5 @@
 First F-Droid release.
-* Stock widgets can be added offline or while Yahoo is unreachable; quotes fill in when the connection returns
+* Stock widgets can always be added, even offline; without a saved watchlist they say "No stocks saved" and a tap opens setup
 * Unknown tickers are reported clearly, and a first widget starts with a default watchlist
 * Reproducible release build signed with the SilentPulse release key
 * Configurable stock widgets and settings export/restore

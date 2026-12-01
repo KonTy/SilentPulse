@@ -49,7 +49,7 @@ class StockWatchlistVerifierTest {
     }
 
     @Test
-    fun `offline failure is retryable, stops requesting and keeps every quote confirmed so far`() {
+    fun `offline failure is retryable and stops requesting`() {
         val fetched = mutableListOf<String>()
         val failure = assertThrows(StockVerificationException::class.java) {
             StockWatchlistVerifier {
@@ -60,7 +60,6 @@ class StockWatchlistVerifierTest {
         assertTrue(failure.retryable)
         assertEquals("MSFT", failure.symbol)
         assertEquals(listOf("AAPL", "MSFT"), fetched)
-        assertEquals(setOf("AAPL", "GC=F"), failure.verified.keys)
     }
 
     @Test
@@ -75,27 +74,43 @@ class StockWatchlistVerifierTest {
     }
 
     @Test
-    fun `unverified save caches only newly fetched quotes and lists the symbols still to verify`() {
-        val plan = StockUnverifiedSave.plan(
-            listOf("AAPL", "MSFT", "GC=F", "MSFT"), existing = setOf("GC=F"),
-            verified = mapOf("AAPL" to quote("AAPL"), "GC=F" to quote("GC=F"))
-        )
-        assertEquals(setOf("AAPL"), plan.fetched)
-        assertEquals(listOf("MSFT"), plan.unverified)
-    }
-
-    @Test
-    fun `first-run widget added offline is saved, configured and waits for the network`() {
+    fun `first-run widget added offline is placed with no stocks saved`() {
         val store = StockTestStore()
         val groups = StockWatchlist.parse(StockWatchlist.DEFAULT)!!
         val failure = assertThrows(StockVerificationException::class.java) {
             StockWatchlistVerifier { throw UnknownHostException() }.verify(StockWatchlist.symbols(groups))
         }
-        assertTrue(failure.retryable)
+        assertEquals(StockVerificationFailureAction.ADD_EMPTY,
+            StockWidgetConfigureFlow.onVerificationFailure(failure, configured = store.widgets.load(7) != null))
+        assertNull(store.widgets.load(7))
+        assertEquals(StockWidgetStatus.NO_STOCKS, StockWidgetDisplay.status(false, emptyList(), online = false))
+        assertFalse(StockWidgetWorker.shouldAwaitNetwork(online = false, entries = emptyList()))
+    }
+
+    @Test
+    fun `back or cancel from the configure screen places the widget, an unrelated id does not`() {
+        assertTrue(StockWidgetConfigureFlow.placesWidgetOnExit(ownWidget = true))
+        assertFalse(StockWidgetConfigureFlow.placesWidgetOnExit(ownWidget = false))
+    }
+
+    @Test
+    fun `offline save keeps an existing watchlist and only an unknown ticker is rejected`() {
+        val offline = StockVerificationException("AAPL", UnknownHostException(), retryable = true)
+        val unknown = StockVerificationException("NOPE", StockHttpStatusException(404), retryable = false)
+        assertEquals(StockVerificationFailureAction.KEEP_EXISTING,
+            StockWidgetConfigureFlow.onVerificationFailure(offline, configured = true))
+        assertEquals(StockVerificationFailureAction.REJECT_TICKER,
+            StockWidgetConfigureFlow.onVerificationFailure(unknown, configured = false))
+        assertEquals(StockVerificationFailureAction.REJECT_TICKER,
+            StockWidgetConfigureFlow.onVerificationFailure(unknown, configured = true))
+    }
+
+    @Test
+    fun `configured widget refreshed offline waits for the network`() {
+        val store = StockTestStore()
+        val groups = StockWatchlist.parse(StockWatchlist.DEFAULT)!!
         store.widgets.save(7, StockWidgetSettings(StockWatchlist.symbols(groups), groups = groups))
-        val saved = store.widgets.load(7)!!
-        assertEquals(listOf("AAPL", "MSFT", "GC=F", "CL=F", "BND"), saved.symbols)
-        val entries = saved.symbols.map(store.cache::load)
+        val entries = store.widgets.load(7)!!.symbols.map(store.cache::load)
         assertEquals(StockWidgetStatus.WAITING_FOR_NETWORK, StockWidgetDisplay.status(true, entries, online = false))
         assertTrue(StockWidgetWorker.shouldAwaitNetwork(online = false, entries = entries))
         assertFalse(StockWidgetWorker.shouldAwaitNetwork(online = true, entries = entries))
