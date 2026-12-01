@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Release certificate SHA-256 digests that may hold the VOICE_COMMAND permission
+         (knownCerts, Android 12+). Lowercase hex without colons. Keep every companion
+         digest from CommandRouter.COMPANION_CERT_DIGESTS listed here. -->
+    <string-array name="voice_companion_cert_digests" translatable="false">
+        <!-- SilentPulse (its own release key) -->
+        <item>edff1cd55f9351b33ead9f818022b167a5c62806f467314cbbfa525502f9ca3a</item>
+        <!-- Grafium (com.grafium.app) -->
+        <item>26460439f14de2d29b44e80712d45e6e38fb6d3db285ff2e8dc09d28ee77303c</item>
+        <!-- Microcore (com.microcore.microcore) -->
+        <item>5b9ec43401d18b33d903e86ee224ca7f0c7750966b568c267a2fe4274543df2a</item>
+    </string-array>
+</resources>

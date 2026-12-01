@@ -61,6 +61,20 @@ scripts/generate-release-keystore.sh /mnt/development/keys/silentpulse
 F-Droid's checkupdates bot picks up new `release-*` tags after the app has
 been accepted.
 
+## Companion apps
+
+Grafium and Microcore are signed with their own release keys. SilentPulse
+pins each one to its certificate SHA-256 in
+`CommandRouter.COMPANION_CERT_DIGESTS` and lists the same digests in
+`presentation/src/main/res/values/companion_certs.xml`, which is the
+`knownCerts` of the `com.silentpulse.messenger.permission.VOICE_COMMAND`
+permission (`signature|knownSigner`, Android 12+). Companions may reference
+that permission (receiver `android:permission`, `sendBroadcast` receiver
+permission) but must never declare it: Android refuses a second declaration
+from a different signer. Each app's key lives in its own directory of the
+canonical key store (`/mnt/development/keys/<app>/`). When a companion's
+release key changes, update both places.
+
 ## Notes for the fdroiddata review
 
 - **Native code** is built from source: whisper.cpp/ggml come from the

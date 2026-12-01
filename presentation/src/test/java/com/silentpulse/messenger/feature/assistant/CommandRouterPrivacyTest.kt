@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.pm.Signature
 import android.os.Bundle
 import org.junit.After
 import org.junit.Assert.*
@@ -23,6 +25,7 @@ import org.mockito.Mockito.atLeastOnce
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.security.MessageDigest
 
 class CommandRouterPrivacyTest {
     private val context = mock(Context::class.java)
@@ -107,6 +110,48 @@ class CommandRouterPrivacyTest {
         router.refreshApps()
         assertEquals(listOf("Microcore"), router.getAppNames())
         assertNull(router.route("journal a synthetic entry"))
+    }
+
+    private fun sha256Hex(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun pinnedRouter(digest: String, sdkInt: Int) =
+        CommandRouter(context, mapOf(grafium to setOf(digest)), allowMatchingSigner = false, sdkInt = sdkInt) { 1_000L }
+
+    @Test
+    fun `separately signed companions are trusted only through the certificate pinned for them`() {
+        val cert = "synthetic Grafium release certificate".toByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(cert)
+        `when`(pm.checkSignatures(ownPackage, grafium)).thenReturn(PackageManager.SIGNATURE_NO_MATCH)
+        `when`(pm.hasSigningCertificate(grafium, digest, PackageManager.CERT_INPUT_SHA256)).thenReturn(true)
+        `when`(pm.hasSigningCertificate(microcore, digest, PackageManager.CERT_INPUT_SHA256)).thenReturn(true)
+        val pinned = pinnedRouter(sha256Hex(cert), sdkInt = 28)
+        pinned.refreshApps()
+        // Microcore has both a matching signer and Grafium's certificate, but neither is pinned for it.
+        assertEquals(listOf("Grafium"), pinned.getAppNames())
+        assertTrue(pinned.dispatch(CommandRouter.RouteResult(grafium, "Grafium", "journal test"),
+            CommandRouter.newSessionId()))
+        assertFalse(pinned.dispatch(CommandRouter.RouteResult(microcore, "Microcore", "synthetic command"),
+            CommandRouter.newSessionId()))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun `before API 28 a pinned companion needs exactly one matching signer`() {
+        val cert = "synthetic Grafium release certificate".toByteArray()
+        val signature = mock(Signature::class.java)
+        `when`(signature.toByteArray()).thenReturn(cert)
+        val info = mock(PackageInfo::class.java)
+        `when`(pm.getPackageInfo(grafium, PackageManager.GET_SIGNATURES)).thenReturn(info)
+        val pinned = pinnedRouter(sha256Hex(cert), sdkInt = 27)
+
+        info.signatures = arrayOf(signature)
+        pinned.refreshApps()
+        assertEquals(listOf("Grafium"), pinned.getAppNames())
+
+        info.signatures = arrayOf(signature, mock(Signature::class.java))
+        pinned.refreshApps()
+        assertTrue(pinned.getAppNames().isEmpty())
     }
 
     @Test

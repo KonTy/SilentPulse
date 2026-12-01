@@ -30,7 +30,7 @@ Builds:
     prebuild: sdkmanager 'cmake;3.22.1'
     ndk: 28.2.13676358
 
-AllowedAPKSigningKeys: @CERT_SHA256@
+AllowedAPKSigningKeys: edff1cd55f9351b33ead9f818022b167a5c62806f467314cbbfa525502f9ca3a
 
 AntiFeatures:
   NonFreeNet:

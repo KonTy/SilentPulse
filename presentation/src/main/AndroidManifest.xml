@@ -20,9 +20,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Companions keep their own release keys; knownCerts lets them hold this on Android 12+.
+         Companions must only reference this permission, never declare it themselves. -->
     <permission
         android:name="com.silentpulse.messenger.permission.VOICE_COMMAND"
-        android:protectionLevel="signature" />
+        android:knownCerts="@array/voice_companion_cert_digests"
+        android:protectionLevel="signature|knownSigner" />
     <uses-permission android:name="com.silentpulse.messenger.permission.VOICE_COMMAND" />
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

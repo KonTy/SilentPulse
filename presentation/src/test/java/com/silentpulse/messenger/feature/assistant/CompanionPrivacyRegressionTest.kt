@@ -60,11 +60,22 @@ class CompanionPrivacyRegressionTest {
     }
 
     @Test
-    fun `voice command sender permission is declared and requested`() {
+    fun `voice command permission admits only pinned release certificates`() {
         val manifest = File(root, "presentation/src/main/AndroidManifest.xml").readText()
         val permission = "com.silentpulse.messenger.permission.VOICE_COMMAND"
-        assertTrue(manifest.contains("android:name=\"$permission\"\n        android:protectionLevel=\"signature\""))
+        assertTrue(manifest.contains("android:name=\"$permission\"\n" +
+            "        android:knownCerts=\"@array/voice_companion_cert_digests\"\n" +
+            "        android:protectionLevel=\"signature|knownSigner\""))
         assertTrue(manifest.contains("<uses-permission android:name=\"$permission\""))
+        val items = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File(root, "presentation/src/main/res/values/companion_certs.xml"))
+            .getElementsByTagName("item")
+        val certs = (0 until items.length).map { items.item(it).textContent.trim() }
+        assertTrue(certs.size >= 2)
+        assertEquals(certs.size, certs.toSet().size)
+        // The platform parses each knownCerts entry as hex, so placeholders must never ship.
+        certs.forEach { assertTrue(it, it.matches(Regex("[0-9a-f]{64}"))) }
+        assertTrue(certs.containsAll(CommandRouter.COMPANION_CERT_DIGESTS.values.flatten()))
     }
 
     @Test

@@ -1,10 +1,13 @@
 package com.silentpulse.messenger.feature.assistant
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import timber.log.Timber
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -25,9 +28,17 @@ import java.util.UUID
  * - "ask Microcore how many calories I have left"
  *
  * SilentPulse does NOT know what each app does. It's just the ears and mouth.
+ *
+ * ## Trust
+ * Each companion keeps its own release key. A companion is trusted only if it is an approved
+ * package signed with a certificate pinned for that package in [COMPANION_CERT_DIGESTS], or,
+ * when [allowMatchingSigner] is set, signed with SilentPulse's own key.
  */
 class CommandRouter(
     private val context: Context,
+    private val companionCertDigests: Map<String, Set<String>> = COMPANION_CERT_DIGESTS,
+    private val allowMatchingSigner: Boolean = true,
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
     elapsedTime: () -> Long = SystemClock::elapsedRealtime
 ) {
 
@@ -221,9 +232,32 @@ class CommandRouter(
         }
     }
 
-    private fun hasApprovedSignature(packageName: String): Boolean =
-        packageName in APPROVED_APPS &&
+    private fun hasApprovedSignature(packageName: String): Boolean {
+        if (packageName !in APPROVED_APPS) return false
+        if (companionCertDigests[packageName].orEmpty().any { hasSigningCertificate(packageName, it) }) return true
+        return allowMatchingSigner &&
             context.packageManager.checkSignatures(context.packageName, packageName) == PackageManager.SIGNATURE_MATCH
+    }
+
+    // sdkInt is the device API level; it is injected so both branches are unit-testable.
+    @SuppressLint("NewApi")
+    private fun hasSigningCertificate(packageName: String, digest: String): Boolean {
+        val expected = decodeSha256(digest) ?: return false
+        val pm = context.packageManager
+        return try {
+            if (sdkInt >= Build.VERSION_CODES.P) {
+                pm.hasSigningCertificate(packageName, expected, PackageManager.CERT_INPUT_SHA256)
+            } else {
+                // No key-rotation lineage before API 28: require a single, matching signer.
+                @Suppress("DEPRECATION")
+                val signatures = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)?.signatures
+                signatures != null && signatures.size == 1 &&
+                    MessageDigest.getInstance("SHA-256").digest(signatures[0].toByteArray()).contentEquals(expected)
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
 
     fun isTrustedTarget(packageName: String): Boolean {
         if (!hasApprovedSignature(packageName)) return false
@@ -395,6 +429,22 @@ class CommandRouter(
             "com.grafium.app" to "Grafium",
             MICROCORE_PACKAGE to "Microcore"
         )
+
+        /**
+         * Release certificate SHA-256 digests pinned per companion package. Every digest must
+         * also be listed in @array/voice_companion_cert_digests (VOICE_COMMAND knownCerts).
+         */
+        internal val COMPANION_CERT_DIGESTS: Map<String, Set<String>> = mapOf(
+            "com.grafium.app" to setOf("26460439f14de2d29b44e80712d45e6e38fb6d3db285ff2e8dc09d28ee77303c"),
+            MICROCORE_PACKAGE to setOf("5b9ec43401d18b33d903e86ee224ca7f0c7750966b568c267a2fe4274543df2a")
+        )
+        private val SHA256_HEX = Regex("[0-9a-f]{64}")
+
+        private fun decodeSha256(digest: String): ByteArray? {
+            val hex = digest.replace(":", "").lowercase(Locale.ROOT)
+            if (!SHA256_HEX.matches(hex)) return null
+            return ByteArray(32) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        }
         private val PRIVATE_PREFIXES = listOf(
             "journal", "add journal", "note", "add note", "note to self",
             "todo", "to-do", "to do", "task", "add todo", "add task",
