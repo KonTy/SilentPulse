@@ -47,8 +47,13 @@
     <string name="stock_verifying">Verifying %1$s (%2$d of %3$d)</string>
     <string name="stock_verified">Tickers verified. Confirm the instruments to save.</string>
     <string name="stock_verify_title">Confirm verified instruments</string>
-    <string name="stock_verify_failed">Could not verify %1$s. Check the ticker and your connection, or retry if the provider is unavailable. Ticker and group-content edits have not been saved.</string>
+    <string name="stock_verify_failed">The quote service does not know %1$s or returned no valid quote for it. Check the ticker. Ticker and group-content edits have not been saved.</string>
     <string name="stock_save_confirmed">Save watchlist</string>
+    <string name="stock_offline_title">Can\'t reach the quote service</string>
+    <string name="stock_offline_message">There is no internet connection, SilentPulse isn\'t allowed to use it, or the quote service didn\'t answer. Save the widget now and these tickers are checked and filled in when the connection returns:\n\n%1$s</string>
+    <string name="stock_save_unverified">Save anyway</string>
+    <string name="stock_saved_unverified">Saved. Quotes appear when the connection returns.</string>
+    <string name="stock_unknown_title">Unknown ticker</string>
     <string name="stock_asset_gold">Gold futures</string>
     <string name="stock_asset_sp500">S&amp;P 500 index</string>
     <string name="stock_asset_dow">Dow Jones Industrial Average index</string>
@@ -86,6 +91,7 @@
     <string name="stock_invalid_widget">Add SilentPulse Stocks from your home screen to configure a watchlist.</string>
     <string name="stock_empty">Tap to set up your watchlist</string>
     <string name="stock_pending">Waiting for quotes</string>
+    <string name="stock_waiting_network">Waiting for network</string>
     <string name="stock_unavailable">Unavailable</string>
     <string name="stock_change_unavailable">Change unavailable</string>
     <string name="stock_status_unavailable">Some quotes unavailable or cached</string>

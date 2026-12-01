@@ -89,12 +89,13 @@ class StockWidgetProvider : AppWidgetProvider() {
             val cache = StockQuoteCache(context)
             val entries = settings?.symbols.orEmpty().map(cache::load)
             val checked = entries.map { it.attemptedAt }.filter { it > 0 }.minOrNull()
-            val status = when {
-                settings == null -> context.getString(R.string.stock_configure_title)
-                entries.any { it.failed } -> context.getString(R.string.stock_status_unavailable)
-                checked == null || entries.any { it.quote == null } -> context.getString(R.string.stock_pending)
-                else -> context.getString(R.string.stock_checked,
-                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(checked)))
+            val status = when (StockWidgetDisplay.status(settings != null, entries, StockNetwork.isOnline(context))) {
+                StockWidgetStatus.CONFIGURE -> context.getString(R.string.stock_configure_title)
+                StockWidgetStatus.WAITING_FOR_NETWORK -> context.getString(R.string.stock_waiting_network)
+                StockWidgetStatus.UNAVAILABLE -> context.getString(R.string.stock_status_unavailable)
+                StockWidgetStatus.PENDING -> context.getString(R.string.stock_pending)
+                StockWidgetStatus.CHECKED -> context.getString(R.string.stock_checked,
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(checked ?: 0L)))
             }
             views.setTextViewText(R.id.stock_status, status)
             val adapter = Intent(context, StockWidgetService::class.java).apply {

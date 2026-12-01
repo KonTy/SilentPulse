@@ -1,6 +1,7 @@
 package com.silentpulse.messenger.feature.stocks
 
 import com.silentpulse.messenger.feature.stocks.data.StockChartPoint
+import com.silentpulse.messenger.feature.stocks.data.StockQuote
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Locale
@@ -129,5 +130,17 @@ class StockWidgetDisplayTest {
         assertTrue(StockChartGeometry.segments(listOf(
             StockChartPoint(1_000, -Double.MAX_VALUE), StockChartPoint(2_000, Double.MAX_VALUE)
         ), 100f, 40f).isEmpty())
+    }
+
+    @Test
+    fun `missing quotes while offline read as waiting for network, not as failed quotes`() {
+        val quote = CachedStockQuote(StockQuote("AAPL", "Apple", "USD", 1.0, 1.0, 1_000, emptyList()), 10, 10)
+        val missing = CachedStockQuote(attemptedAt = 10, failed = true)
+        assertEquals(StockWidgetStatus.CONFIGURE, StockWidgetDisplay.status(false, emptyList(), online = true))
+        assertEquals(StockWidgetStatus.WAITING_FOR_NETWORK, StockWidgetDisplay.status(true, listOf(quote, missing), online = false))
+        assertEquals(StockWidgetStatus.UNAVAILABLE, StockWidgetDisplay.status(true, listOf(quote, missing), online = true))
+        assertEquals(StockWidgetStatus.UNAVAILABLE, StockWidgetDisplay.status(true, listOf(quote.copy(failed = true)), online = false))
+        assertEquals(StockWidgetStatus.PENDING, StockWidgetDisplay.status(true, listOf(CachedStockQuote()), online = true))
+        assertEquals(StockWidgetStatus.CHECKED, StockWidgetDisplay.status(true, listOf(quote), online = true))
     }
 }

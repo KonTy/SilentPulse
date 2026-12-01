@@ -6,6 +6,9 @@ import java.io.InterruptedIOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
+/** A non-200 reply. 404 means the provider does not know the ticker; others are service-side. */
+class StockHttpStatusException(val code: Int) : IOException("Stock request failed")
+
 internal object YahooStockHttp {
     const val MAX_RESPONSE_BYTES = 1_048_576
     private val hosts = setOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
@@ -31,9 +34,10 @@ internal object YahooStockHttp {
             connection.setRequestProperty("User-Agent", "SilentPulse")
             connection.setRequestProperty("Accept", "application/json")
             checkInterrupted()
-            if (connection.responseCode != 200) {
+            val code = connection.responseCode
+            if (code != 200) {
                 connection.errorStream?.close()
-                throw IOException("Stock request failed")
+                throw StockHttpStatusException(code)
             }
             val length = connection.getHeaderField("Content-Length")?.toLongOrNull()
             if (length != null && length > MAX_RESPONSE_BYTES) {

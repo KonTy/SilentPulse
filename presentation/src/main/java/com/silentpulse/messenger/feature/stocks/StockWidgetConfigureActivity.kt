@@ -72,9 +72,10 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
         if (savedInstanceState == null) {
             val preferences = StockWidgetPreferences(this)
             val stored = preferences.load(widgetId)
+            // First run starts with a valid watchlist, so a single Save places the widget.
             binding.stockSymbols.setText(stored?.let {
                 StockWatchlist.format(StockWatchlist.effectiveGroups(it))
-            } ?: preferences.rememberedWatchlist())
+            } ?: preferences.rememberedWatchlist().ifEmpty { StockWatchlist.DEFAULT })
             binding.stockMode.check(when {
                 stored?.multiline == true -> R.id.stock_mode_cards
                 stored?.dense == true -> R.id.stock_mode_dense
@@ -297,13 +298,47 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
                 }
             } catch (failure: StockVerificationException) {
                 Timber.w("Stock watchlist could not be verified")
-                val message = getString(R.string.stock_verify_failed, failure.symbol)
-                binding.stockValidation.text = message
-                binding.stockSymbols.error = message
+                if (!StockWidgetProvider.isOwnWidget(this@StockWidgetConfigureActivity, widgetId)) {
+                    reportInvalidWidget()
+                    return@launch
+                }
+                if (failure.retryable) offerUnverifiedSave(groups, symbols, existing, failure)
+                else rejectTicker(failure.symbol)
             } finally {
                 setVerifying(false)
             }
         }
+    }
+
+    /** Offline or a provider outage must not stop the widget from being placed. */
+    private fun offerUnverifiedSave(
+        groups: List<StockGroup>,
+        symbols: List<String>,
+        existing: Map<String, StockQuote>,
+        failure: StockVerificationException
+    ) {
+        val plan = StockUnverifiedSave.plan(symbols, existing.keys, failure.verified)
+        binding.stockValidation.text = getString(R.string.stock_offline_title)
+        verificationDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.stock_offline_title)
+            .setMessage(getString(R.string.stock_offline_message, plan.unverified.joinToString(", ")))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.stock_save_unverified) { _, _ ->
+                Toast.makeText(this, R.string.stock_saved_unverified, Toast.LENGTH_LONG).show()
+                save(groups, failure.verified, plan.fetched)
+            }
+            .show()
+    }
+
+    private fun rejectTicker(symbol: String) {
+        val message = getString(R.string.stock_verify_failed, symbol)
+        binding.stockValidation.text = message
+        binding.stockSymbols.error = message
+        verificationDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.stock_unknown_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun setVerifying(verifying: Boolean) {

@@ -4,6 +4,8 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
 
+enum class StockWidgetStatus { CONFIGURE, WAITING_FOR_NETWORK, UNAVAILABLE, PENDING, CHECKED }
+
 object StockWidgetDisplay {
     const val LIGHT_TEXT = 0xff202124.toInt()
     const val DARK_TEXT = 0xfff2f3f5.toInt()
@@ -16,6 +18,15 @@ object StockWidgetDisplay {
         val minimumWidth = 2 * minimumCellWidth * fontScale.coerceAtLeast(1f) *
             settings.fontScalePercent / 100f + COLUMN_GAP_DP + 12
         return if (widthDp >= minimumWidth) 2 else 1
+    }
+
+    /** A watchlist saved offline has no quotes yet; say that the network is missing, not that quotes failed. */
+    fun status(configured: Boolean, entries: List<CachedStockQuote>, online: Boolean): StockWidgetStatus = when {
+        !configured -> StockWidgetStatus.CONFIGURE
+        !online && entries.any { it.quote == null } -> StockWidgetStatus.WAITING_FOR_NETWORK
+        entries.any { it.failed } -> StockWidgetStatus.UNAVAILABLE
+        entries.none { it.attemptedAt > 0 } || entries.any { it.quote == null } -> StockWidgetStatus.PENDING
+        else -> StockWidgetStatus.CHECKED
     }
 
     fun fontSize(settings: StockWidgetSettings, baseSp: Float): Float = baseSp * settings.fontScalePercent / 100f

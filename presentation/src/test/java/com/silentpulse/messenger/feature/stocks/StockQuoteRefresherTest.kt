@@ -121,4 +121,13 @@ class StockQuoteRefresherTest {
         store.cache.retain(emptySet())
         assertTrue(store.values.isEmpty())
     }
+
+    @Test
+    fun `reconnect refresh with zero interval fetches right after a failed offline attempt`() {
+        val store = StockTestStore()
+        store.cache.save("AAPL", CachedStockQuote(attemptedAt = now - 1_000, failed = true))
+        StockQuoteRefresher(store.cache, { quote(it) }, { now }).refresh(mapOf("AAPL" to 0L))
+        assertEquals(quote(), store.cache.load("AAPL").quote)
+        assertFalse(store.cache.load("AAPL").failed)
+    }
 }

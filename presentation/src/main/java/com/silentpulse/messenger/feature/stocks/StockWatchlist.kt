@@ -15,6 +15,9 @@ object StockWatchlist {
     fun validGroupName(name: String): Boolean =
         name.isNotBlank() && name.length <= 40 && name.none { it in "[]\r\n" }
 
+    /** Matches the editor hint; every entry resolves without network access. */
+    const val DEFAULT = "AAPL, MSFT, gold, crude oil, BND"
+
     fun parse(raw: String): List<StockGroup>? {
         val result = mutableListOf<StockGroup>()
         var name = ""
