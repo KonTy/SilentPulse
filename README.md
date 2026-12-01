@@ -69,7 +69,7 @@ The transcript then flows through a routing chain:
 | `BraveSearchHandler` | Optional AI search summariser (user-supplied API key) |
 | `CommandRouter` | Cross-app broadcast dispatch with Levenshtein fuzzy app-name matching |
 
-Android TTS must have an installed voice for the requested language that does not require a network connection; a missing or network-only voice is rejected rather than used as a fallback. The bundled Kokoro/Sherpa backend is temporarily blocked because its native error diagnostics can expose input text even with debugging disabled. Its saved models/preferences remain intact, and it is not silently replaced by another engine.
+Android TTS must have an installed voice for the requested language that does not require a network connection; a missing or network-only voice is rejected rather than used as a fallback. The Kokoro/Sherpa backend is not included in this build because its native error diagnostics can expose input text even with debugging disabled. Its saved models/preferences remain intact, and it is not silently replaced by another engine.
 
 ### Cross-app voice broadcast protocol
 
@@ -242,9 +242,36 @@ The Gradle wrappers disable Realm's build-time analytics. Set `REALM_DISABLE_ANA
 # Debug APK — sideload via ADB for testing
 ./gradlew :presentation:assembleNoAnalyticsDebug
 
-# Release APK — uses production keystore if secrets are set, otherwise debug key
+# Release APK — unsigned unless a signing properties file is supplied (see below)
 ./gradlew :presentation:assembleNoAnalyticsRelease
 ```
+
+### Release signing and F-Droid
+
+Release keys never live in this repository. The maintainer keeps them in
+`/mnt/development/keys/silentpulse/`; when
+`/mnt/development/keys/silentpulse/signing.properties` exists, release builds
+are signed with it automatically. To use another key, point
+`SILENTPULSE_SIGNING_PROPERTIES` at a properties file outside the checkout:
+
+```properties
+storeFile=/path/outside/repo/silentpulse-release.p12
+storePasswordFile=/path/outside/repo/silentpulse-release.password
+keyAlias=silentpulse
+keyPasswordFile=/path/outside/repo/silentpulse-release.password
+```
+
+`scripts/generate-release-keystore.sh` creates such a key and file (by
+default in `/mnt/development/keys/silentpulse/`). Without a key, or with
+`SILENTPULSE_SIGNING_PROPERTIES=none`, `assembleNoAnalyticsRelease` produces
+an unsigned APK.
+
+The release build is reproducible: two clean builds of the same commit
+produce byte-identical unsigned APKs. F-Droid rebuilds each release from
+source, checks that it matches the signed APK published on GitHub, and then
+distributes the developer-signed APK. Build releases from a full clone with
+`whisper_cpp` initialized. `scripts/verify-reproducible-build.sh` proves this
+for a commit, and `fdroid/README.md` describes the release procedure.
 
 ### Installing via ADB
 

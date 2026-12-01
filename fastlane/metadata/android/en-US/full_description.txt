@@ -1,0 +1,41 @@
+SilentPulse is a privacy-first replacement for the stock Android SMS/MMS app, forked from QKSMS, with a hands-free voice assistant for driving.
+
+<b>Private by design</b>
+<ul>
+<li>No Firebase, Google Play Services, analytics, crash reporting, advertising or attribution SDKs</li>
+<li>Messages, contacts and logs stay on the device; automatic cloud backup is disabled</li>
+<li>The app's TLS trust is restricted to an explicit list of services; all other domains fail at the handshake</li>
+<li>Release builds keep no diagnostic logs of message content</li>
+</ul>
+
+<b>Messaging</b>
+<ul>
+<li>SMS and MMS, group messages, scheduled and delayed messages</li>
+<li>Blocking, archiving, swipe actions, auto-delete of old messages</li>
+<li>Themes, OLED dark mode, fonts and per-conversation colors</li>
+<li>Settings export and restore to a local file</li>
+</ul>
+
+<b>Drive mode voice assistant</b>
+<ul>
+<li>Offline wake word ("Computer") using Vosk; speech recognition with Vosk, whisper.cpp or Android's on-device recognizer only</li>
+<li>Reads notifications aloud and lets you reply hands-free using installed offline text-to-speech voices</li>
+<li>Time in world cities, music and audiobook control, app launching</li>
+</ul>
+
+<b>Optional online features</b> (only when you ask for them)
+<ul>
+<li>Weather from Open-Meteo / wttr.in</li>
+<li>Drive time and geocoding from OSRM and OpenStreetMap Nominatim; OpenStreetMap map tiles</li>
+<li>General questions from DuckDuckGo and Wikipedia; optional Brave Search API with your own key</li>
+<li>Stock prices and stock home-screen widgets from Yahoo Finance</li>
+<li>Optional web assistants (Brave, Bing/Copilot, Outlook web) inside an embedded browser</li>
+</ul>
+Some of these are proprietary network services; the request and connection metadata are visible to the provider you choose.
+
+<b>Home-screen widgets</b>
+<ul>
+<li>World clocks and configurable stock watchlists</li>
+</ul>
+
+SilentPulse is free software released under the GNU GPLv3.

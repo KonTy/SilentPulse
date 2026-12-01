@@ -12,6 +12,16 @@ set(CMAKE_CXX_STANDARD 17)
 # Count: cpp/whisper -> cpp -> main -> src -> presentation -> root
 set(WHISPER_ROOT "${CMAKE_SOURCE_DIR}/../../../../../whisper_cpp")
 
+# ── Reproducible builds ───────────────────────────────────────────────────────
+# ggml embeds __FILE__ in its assertions. Map the checkout and build
+# directories to fixed prefixes so the native libraries don't depend on where
+# the source was cloned. Must precede FetchContent so ggml inherits it.
+get_filename_component(SILENTPULSE_ROOT "${CMAKE_SOURCE_DIR}/../../../../.." ABSOLUTE)
+add_compile_options(
+    "-ffile-prefix-map=${SILENTPULSE_ROOT}=."
+    "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
+)
+
 # ── Source files ──────────────────────────────────────────────────────────────
 set(SOURCE_FILES
     "${WHISPER_ROOT}/src/whisper.cpp"

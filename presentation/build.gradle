@@ -22,6 +22,49 @@ apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-kapt'
 apply plugin: 'com.google.devtools.ksp'
 
+// Release signing is read from a properties file kept OUTSIDE the repository.
+// Point SILENTPULSE_SIGNING_PROPERTIES (or -Psilentpulse.signingProperties) at
+// a file containing storeFile, keyAlias and storePassword/keyPassword, or
+// storePasswordFile/keyPasswordFile naming files that hold the passwords.
+// If neither is set, the maintainer's canonical key store
+// (/mnt/development/keys/silentpulse/signing.properties) is used when present.
+// Set either one to "none" to force an unsigned build. Without a key the
+// release APK is left unsigned, which is what F-Droid builds and compares
+// against the published APK. CI may still sign through
+// -Pandroid.injected.signing.* properties.
+def defaultSigningProperties = "/mnt/development/keys/silentpulse/signing.properties"
+def signingPropertiesPath = System.getenv("SILENTPULSE_SIGNING_PROPERTIES") ?:
+        project.findProperty("silentpulse.signingProperties") ?:
+        (new File(defaultSigningProperties).isFile() ? defaultSigningProperties : null)
+if (signingPropertiesPath == "none") {
+    signingPropertiesPath = null
+}
+def releaseSigning = null
+if (signingPropertiesPath) {
+    def propsFile = file(signingPropertiesPath)
+    if (!propsFile.isFile()) {
+        throw new GradleException("Signing properties file not found: ${signingPropertiesPath}")
+    }
+    def props = new Properties()
+    propsFile.withInputStream { props.load(it) }
+    def secret = { String key ->
+        def inline = props.getProperty(key)
+        if (inline) return inline
+        def secretFile = props.getProperty(key + "File")
+        if (!secretFile) throw new GradleException("${signingPropertiesPath} must define ${key} or ${key}File")
+        return file(secretFile).getText("UTF-8").trim()
+    }
+    ["storeFile", "keyAlias"].each { key ->
+        if (!props.getProperty(key)) throw new GradleException("${signingPropertiesPath} must define ${key}")
+    }
+    releaseSigning = [
+            storeFile    : file(props.getProperty("storeFile")),
+            storePassword: secret("storePassword"),
+            keyAlias     : props.getProperty("keyAlias"),
+            keyPassword  : secret("keyPassword"),
+    ]
+}
+
 android {
     namespace 'com.silentpulse.messenger'
     compileSdkVersion 35
@@ -31,8 +74,8 @@ android {
         applicationId "com.silentpulse.messenger"
         minSdkVersion 21
         targetSdkVersion 35
-        versionCode 20
-        versionName "1.0.20"
+        versionCode 21
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -48,7 +91,23 @@ android {
     }
 
     signingConfigs {
-        release
+        if (releaseSigning) {
+            release {
+                storeFile releaseSigning.storeFile
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    // F-Droid: don't embed the Google-encrypted dependency metadata block.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildTypes {
@@ -69,7 +128,11 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'proguard-release-logging.pro'
-            signingConfig signingConfigs.release
+            if (releaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            // Reproducible builds: no checkout-specific VCS metadata in the APK.
+            vcsInfo.include false
             // Release strips verbose logging via ProGuard + these flags
             buildConfigField 'boolean', 'ENABLE_PERF_LOGGING', 'false'
             buildConfigField 'boolean', 'ENABLE_DRIVE_MODE_VERBOSE', 'false'
@@ -110,12 +173,13 @@ android {
         withAnalytics { dimension "analytics" }
         noAnalytics { dimension "analytics" }
     }
+}
 
-    if (System.getenv("CI") == "true") {
-        signingConfigs.release.storeFile = file("../keystore")
-        signingConfigs.release.storePassword = System.getenv("keystore_password")
-        signingConfigs.release.keyAlias = System.getenv("key_alias")
-        signingConfigs.release.keyPassword = System.getenv("key_password")
+// Reproducible builds: baseline (ART) profiles are not byte-stable across
+// builds, so they are not generated. See https://f-droid.org/docs/Reproducible_Builds/
+tasks.configureEach { task ->
+    if (task.name.contains("ArtProfile")) {
+        task.enabled = false
     }
 }
 
@@ -130,9 +194,6 @@ configurations {
 }
 
 dependencies {
-    // Sherpa-ONNX for Kokoro TTS (fully offline, on-device)
-    implementation files('../libs/sherpa-onnx-1.12.35.aar')
-
     // Vosk offline speech recognition (fully on-device, no network)
     implementation 'com.alphacephei:vosk-android:0.3.75'
 

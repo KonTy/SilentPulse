@@ -1,0 +1,44 @@
+Categories:
+  - Phone & SMS
+  - Voice & Video Chat
+License: GPL-3.0-or-later
+AuthorName: KonTy
+SourceCode: https://github.com/KonTy/SilentPulse
+IssueTracker: https://github.com/KonTy/SilentPulse/issues
+Changelog: https://github.com/KonTy/SilentPulse/releases
+
+AutoName: SilentPulse
+
+RepoType: git
+Repo: https://github.com/KonTy/SilentPulse.git
+Binaries: https://github.com/KonTy/SilentPulse/releases/download/release-%v/SilentPulse-v%v-noAnalytics-release.apk
+
+Builds:
+  - versionName: 1.1.0
+    versionCode: 21
+    commit: release-1.1.0
+    subdir: presentation
+    submodules: true
+    gradle:
+      - noAnalytics
+    scandelete:
+      - whisper_cpp/bindings
+      - whisper_cpp/examples
+      - whisper_cpp/models
+      - whisper_cpp/samples
+      - whisper_cpp/tests
+    prebuild: sdkmanager 'cmake;3.22.1'
+    ndk: 28.2.13676358
+
+AllowedAPKSigningKeys: @CERT_SHA256@
+
+AntiFeatures:
+  NonFreeNet:
+    en-US: Optional features use Yahoo Finance (stock queries and widgets),
+      the Brave Search API, and Bing/Copilot and Outlook web pages. They are
+      contacted only when the user asks for them or adds a stock widget.
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^release-
+CurrentVersion: 1.1.0
+CurrentVersionCode: 21

@@ -1,0 +1,5 @@
+First F-Droid release.
+* Reproducible release build signed with the new SilentPulse release key
+* Removed the unused bundled Sherpa-ONNX library and legacy CI secrets
+* Configurable stock widgets and settings export/restore
+* Fixed MMS image crash and first-launch changelog crash
