@@ -207,9 +207,20 @@ class BuildConfigTest {
     fun `verify minimum version requirements for critical dependencies`() {
         // Ensure critical dependencies don't accidentally downgrade
         assertTrue("Kotlin must be at least 2.0", EXPECTED_KOTLIN.startsWith("2."))
-        assertTrue("Dagger must be at least 2.52", EXPECTED_DAGGER.toDouble() >= 2.52)
-        assertTrue("AGP must be at least 8.7", EXPECTED_AGP.toDouble() >= 8.7)
-        assertTrue("Coroutines must be at least 1.9", EXPECTED_COROUTINES.toDouble() >= 1.9)
+        assertTrue("Dagger must be at least 2.52", atLeast(EXPECTED_DAGGER, "2.52"))
+        assertTrue("AGP must be at least 8.7", atLeast(EXPECTED_AGP, "8.7"))
+        assertTrue("Coroutines must be at least 1.9", atLeast(EXPECTED_COROUTINES, "1.9"))
+    }
+
+    private fun atLeast(version: String, minimum: String): Boolean {
+        val v = version.split('.').map { it.toInt() }
+        val m = minimum.split('.').map { it.toInt() }
+        for (i in 0 until maxOf(v.size, m.size)) {
+            val a = v.getOrElse(i) { 0 }
+            val b = m.getOrElse(i) { 0 }
+            if (a != b) return a > b
+        }
+        return true
     }
 
     @Test

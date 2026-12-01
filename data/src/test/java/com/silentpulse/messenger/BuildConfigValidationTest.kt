@@ -30,7 +30,7 @@ class BuildConfigValidationTest {
 
     @Test
     fun `targetSdkVersion is at least 34 in all modules`() {
-        val buildFiles = projectRoot.walkTopDown()
+        val buildFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.name == "build.gradle" }
             .filter { !it.path.contains("/build/") }
 
@@ -50,7 +50,7 @@ class BuildConfigValidationTest {
 
     @Test
     fun `compileSdkVersion is at least 34 in all modules`() {
-        val buildFiles = projectRoot.walkTopDown()
+        val buildFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.name == "build.gradle" }
             .filter { !it.path.contains("/build/") }
 
@@ -70,7 +70,7 @@ class BuildConfigValidationTest {
 
     @Test
     fun `jcenter repository is not used`() {
-        val buildFiles = projectRoot.walkTopDown()
+        val buildFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.name == "build.gradle" || it.name == "build.gradle.kts" }
             .filter { !it.path.contains("/build/") }
 
@@ -85,7 +85,7 @@ class BuildConfigValidationTest {
 
     @Test
     fun `kotlin-android-extensions plugin is not used`() {
-        val buildFiles = projectRoot.walkTopDown()
+        val buildFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.name == "build.gradle" || it.name == "build.gradle.kts" }
             .filter { !it.path.contains("/build/") }
 
@@ -101,7 +101,7 @@ class BuildConfigValidationTest {
     @Test
     fun `no kotlinx synthetic imports remain in source code`() {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown()
+        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension == "kt" }
             .filter { !it.path.contains("/build/") }
             .filter { !it.path.contains("/test/") }

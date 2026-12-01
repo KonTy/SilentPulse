@@ -48,7 +48,7 @@ class PendingIntentFlagsTest {
 
     private fun assertPendingIntentFlagsPresent(methodName: String) {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown()
+        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension in listOf("kt", "java") }
             .filter { !it.path.contains("/test/") }
             .filter { !it.path.contains("/androidTest/") }

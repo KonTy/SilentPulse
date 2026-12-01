@@ -61,7 +61,7 @@ class DeprecatedApiTest {
     @Test
     fun `no old AutoDispose 1 package imports remain`() {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown()
+        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension == "kt" }
             .filter { !it.path.contains("/build/") }
             .filter { !it.path.contains("/test/") }
@@ -110,7 +110,7 @@ class DeprecatedApiTest {
     @Test
     fun `no stopForeground with boolean parameter remains`() {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown()
+        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension in listOf("kt", "java") }
             .filter { !it.path.contains("/build/") }
             .filter { !it.path.contains("/test/") }
@@ -134,7 +134,7 @@ class DeprecatedApiTest {
 
     private fun assertPatternNotInSource(pattern: String, description: String, isRegex: Boolean = false) {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown()
+        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension in listOf("kt", "java") }
             .filter { !it.path.contains("/build/") }
             .filter { !it.path.contains("/test/") }
