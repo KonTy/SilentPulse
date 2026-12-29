@@ -27,25 +27,23 @@ import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewStub
-import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.GravityCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.ItemTouchHelper
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.snackbar.Snackbar
 import com.jakewharton.rxbinding2.view.clicks
 import com.jakewharton.rxbinding2.widget.textChanges
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.Navigator
-import com.silentpulse.messenger.common.androidxcompat.drawerOpen
 import com.silentpulse.messenger.common.base.QkThemedActivity
 import com.silentpulse.messenger.common.util.extensions.autoScrollToStart
 import com.silentpulse.messenger.common.util.extensions.dismissKeyboard
@@ -66,6 +64,7 @@ import com.uber.autodispose.autoDispose
 import dagger.android.AndroidInjection
 import io.reactivex.Observable
 import io.reactivex.disposables.CompositeDisposable
+import io.reactivex.subjects.BehaviorSubject
 import io.reactivex.subjects.PublishSubject
 import io.reactivex.subjects.Subject
 import javax.inject.Inject
@@ -73,7 +72,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import androidx.appcompat.widget.Toolbar
-import androidx.drawerlayout.widget.DrawerLayout
+import androidx.appcompat.widget.TooltipCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.silentpulse.messenger.common.widget.QkEditText
 import com.silentpulse.messenger.common.widget.QkTextView
@@ -81,24 +80,13 @@ import com.silentpulse.messenger.common.widget.QkTextView
 class MainActivity : QkThemedActivity(), MainView {
 
     // View references (migrated from synthetics)
-    private val archived: LinearLayout get() = findViewById(R.id.archived)
-    private val archivedIcon: ImageView get() = findViewById(R.id.archivedIcon)
-    private val backup: LinearLayout get() = findViewById(R.id.backup)
-    private val blocking: LinearLayout get() = findViewById(R.id.blocking)
     private val compose: ImageView get() = findViewById(R.id.compose)
     private val drawer: View get() = findViewById(R.id.drawer)
-    private val drawerLayout: DrawerLayout get() = findViewById(R.id.drawerLayout)
-    private val assistant: LinearLayout get() = findViewById(R.id.assistant)
-    private val notificationReader: LinearLayout get() = findViewById(R.id.notificationReader)
-    private val locationSharing: LinearLayout get() = findViewById(R.id.locationSharing)
-    private val stocks: LinearLayout get() = findViewById(R.id.stocks)
+    private val mainLayout: View get() = findViewById(R.id.mainLayout)
+    private val navigationBar: LinearLayout get() = findViewById(R.id.navigationBar)
+    private val scrim: View get() = findViewById(R.id.scrim)
     private val empty: QkTextView get() = findViewById(R.id.empty)
-    private val inbox: LinearLayout get() = findViewById(R.id.inbox)
-    private val inboxIcon: ImageView get() = findViewById(R.id.inboxIcon)
-    private val invite: LinearLayout get() = findViewById(R.id.invite)
     private val recyclerView: RecyclerView get() = findViewById(R.id.recyclerView)
-    private val scheduled: LinearLayout get() = findViewById(R.id.scheduled)
-    private val settings: LinearLayout get() = findViewById(R.id.settings)
     private val snackbarButton: QkTextView? get() = findViewById(R.id.snackbarButton)
     private val snackbarMessage: QkTextView? get() = findViewById(R.id.snackbarMessage)
     private val snackbarTitle: QkTextView? get() = findViewById(R.id.snackbarTitle)
@@ -120,25 +108,13 @@ class MainActivity : QkThemedActivity(), MainView {
     override val queryChangedIntent by lazy { toolbarSearch.textChanges() }
     override val composeIntent by lazy { compose.clicks() }
     override val drawerOpenIntent: Observable<Boolean> by lazy {
-        drawerLayout
-                .drawerOpen(Gravity.START)
+        menuOpen
+                .distinctUntilChanged()
                 .doOnNext { dismissKeyboard() }
     }
     override val homeIntent: Subject<Unit> = PublishSubject.create()
     override val navigationIntent: Observable<NavItem> by lazy {
-        Observable.merge(listOf(
-                backPressedSubject,
-                inbox.clicks().map { NavItem.INBOX },
-                archived.clicks().map { NavItem.ARCHIVED },
-                backup.clicks().map { NavItem.BACKUP },
-                scheduled.clicks().map { NavItem.SCHEDULED },
-                blocking.clicks().map { NavItem.BLOCKING },
-                settings.clicks().map { NavItem.SETTINGS },
-                assistant.clicks().map { NavItem.ASSISTANT },
-                notificationReader.clicks().map { NavItem.NOTIFICATION_READER },
-                locationSharing.clicks().map { NavItem.LOCATION_SHARING },
-                stocks.clicks().map { NavItem.STOCKS },
-                invite.clicks().map { NavItem.INVITE }))
+        Observable.merge(backPressedSubject, menuSubject)
     }
     override val optionsItemIntent: Subject<Int> = PublishSubject.create()
     override val conversationsSelectedIntent by lazy { conversationsAdapter.selectionChanges }
@@ -149,13 +125,16 @@ class MainActivity : QkThemedActivity(), MainView {
     override val snackbarButtonIntent: Subject<Unit> = PublishSubject.create()
 
     private val viewModel by lazy { ViewModelProvider(this, viewModelFactory)[MainViewModel::class.java] }
-    private val toggle by lazy { ActionBarDrawerToggle(this, drawerLayout, toolbar, R.string.main_drawer_open_cd, 0) }
+    private val menuSheet by lazy { BottomSheetBehavior.from(drawer) }
+    private val menuOpen: Subject<Boolean> = BehaviorSubject.createDefault(false)
     private val itemTouchHelper by lazy { ItemTouchHelper(itemTouchCallback) }
     private val progressAnimator by lazy { ObjectAnimator.ofInt(syncingProgress!!, "progress", 0, 0) }
     private val changelogDialog by lazy { ChangelogDialog(this) }
     private val snackbar by lazy { findViewById<View>(R.id.snackbar) }
     private val syncing by lazy { findViewById<View>(R.id.syncing) }
     private val backPressedSubject: Subject<NavItem> = PublishSubject.create()
+    private val menuSubject: Subject<NavItem> = PublishSubject.create()
+    private var activeItem: NavItem? = null
     private var driveModeAccessDialogShown = false
     private var defaultSmsDialogShown = false
 
@@ -177,7 +156,22 @@ class MainActivity : QkThemedActivity(), MainView {
             syncingProgress?.indeterminateTintList = ColorStateList.valueOf(theme.blockingFirst().theme)
         }
 
-        toggle.syncState()
+        menuSheet.state = BottomSheetBehavior.STATE_HIDDEN
+        menuSheet.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
+            override fun onStateChanged(bottomSheet: View, newState: Int) {
+                when (newState) {
+                    BottomSheetBehavior.STATE_EXPANDED -> menuOpen.onNext(true)
+                    BottomSheetBehavior.STATE_HIDDEN -> {
+                        scrim.isVisible = false
+                        menuOpen.onNext(false)
+                    }
+                }
+            }
+
+            override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
+        })
+        scrim.setOnClickListener { menuSheet.state = BottomSheetBehavior.STATE_HIDDEN }
+
         toolbar?.setNavigationOnClickListener {
             dismissKeyboard()
             homeIntent.onNext(Unit)
@@ -186,24 +180,14 @@ class MainActivity : QkThemedActivity(), MainView {
         itemTouchCallback.adapter = conversationsAdapter
         conversationsAdapter.autoScrollToStart(recyclerView)
 
-        // Don't allow clicks to pass through the drawer layout
+        // Don't allow clicks to pass through the menu
         drawer.clicks().autoDispose(scope()).subscribe()
 
         // Set the theme color tint to the recyclerView, progressbar, and FAB
         theme
                 .autoDispose(scope())
                 .subscribe { theme ->
-                    // Set the color for the drawer icons
-                    val states = arrayOf(
-                            intArrayOf(android.R.attr.state_activated),
-                            intArrayOf(-android.R.attr.state_activated))
-
-                    resolveThemeColor(android.R.attr.textColorSecondary)
-                            .let { textSecondary -> ColorStateList(states, intArrayOf(theme.theme, textSecondary)) }
-                            .let { tintList ->
-                                inboxIcon.imageTintList = tintList
-                                archivedIcon.imageTintList = tintList
-                            }
+                    tintNavigation()
 
                     // Miscellaneous views
                     syncingProgress?.progressTintList = ColorStateList.valueOf(theme.theme)
@@ -214,9 +198,52 @@ class MainActivity : QkThemedActivity(), MainView {
                     compose.setTint(theme.textPrimary)
                 }
 
+        prefs.menuLayout.asObservable()
+                .autoDispose(scope(Lifecycle.Event.ON_DESTROY))
+                .subscribe { saved -> showMenu(MenuLayout.decode(saved)) }
+
         // These theme attributes don't apply themselves on API 21
         if (Build.VERSION.SDK_INT <= 22) {
             toolbarSearch.setBackgroundTint(resolveThemeColor(R.attr.bubbleColor))
+        }
+    }
+
+    private fun showMenu(layout: MenuLayout) {
+        navigationBar.removeAllViews()
+        layout.bar.forEach { entry ->
+            addNavigationIcon(entry.icon, entry.title, entry.nav) { menuSubject.onNext(entry.nav) }
+        }
+        addNavigationIcon(R.drawable.ic_more_horiz_black_24dp, R.string.drawer_more, null) { homeIntent.onNext(Unit) }
+        tintNavigation()
+
+        val menuItems = findViewById<LinearLayout>(R.id.menuItems)
+        menuItems.removeAllViews()
+        layout.more.forEach { entry ->
+            val row = layoutInflater.inflate(R.layout.drawer_item, menuItems, false)
+            row.findViewById<ImageView>(R.id.menuIcon).setImageResource(entry.icon)
+            row.findViewById<QkTextView>(R.id.menuTitle).setText(entry.title)
+            row.setOnClickListener { menuSubject.onNext(entry.nav) }
+            menuItems.addView(row)
+        }
+    }
+
+    private fun addNavigationIcon(icon: Int, title: Int, item: NavItem?, onClick: () -> Unit) {
+        val view = layoutInflater.inflate(R.layout.main_navigation_item, navigationBar, false) as ImageView
+        view.setImageResource(icon)
+        view.contentDescription = getString(title)
+        view.tag = item
+        TooltipCompat.setTooltipText(view, getString(title))
+        view.setOnClickListener { onClick() }
+        navigationBar.addView(view)
+    }
+
+    private fun tintNavigation() {
+        val inactive = resolveThemeColor(android.R.attr.textColorSecondary)
+        val active = colors.theme().theme
+        navigationBar.children.forEach { view ->
+            val selected = view.tag != null && view.tag == activeItem
+            view.isSelected = selected
+            (view as ImageView).setTint(if (selected) active else inactive)
         }
     }
 
@@ -303,13 +330,21 @@ class MainActivity : QkThemedActivity(), MainView {
             }
         }
 
-        inbox.isActivated = state.page is Inbox
-        archived.isActivated = state.page is Archived
+        activeItem = when (state.page) {
+            is Inbox -> NavItem.INBOX
+            is Archived -> NavItem.ARCHIVED
+            else -> null
+        }
+        tintNavigation()
 
-        if (drawerLayout.isDrawerOpen(GravityCompat.START) && !state.drawerOpen) {
-            drawerLayout.closeDrawer(GravityCompat.START)
-        } else if (!drawerLayout.isDrawerVisible(GravityCompat.START) && state.drawerOpen) {
-            drawerLayout.openDrawer(GravityCompat.START)
+        // Searching and selecting use the whole screen for the task at hand
+        navigationBar.isVisible = state.page !is Searching && selectedConversations == 0
+
+        if (menuSheet.state != BottomSheetBehavior.STATE_HIDDEN && !state.drawerOpen) {
+            menuSheet.state = BottomSheetBehavior.STATE_HIDDEN
+        } else if (menuSheet.state == BottomSheetBehavior.STATE_HIDDEN && state.drawerOpen) {
+            scrim.isVisible = true
+            menuSheet.state = BottomSheetBehavior.STATE_EXPANDED
         }
 
         when (state.syncing) {
@@ -374,11 +409,13 @@ class MainActivity : QkThemedActivity(), MainView {
     }
 
     override fun showBackButton(show: Boolean) {
-        toggle.onDrawerSlide(drawer, if (show) 1f else 0f)
-        toggle.drawerArrowDrawable.color = when (show) {
-            true -> resolveThemeColor(android.R.attr.textColorSecondary)
-            false -> resolveThemeColor(android.R.attr.textColorPrimary)
+        if (!show) {
+            toolbar?.navigationIcon = null
+            return
         }
+        toolbar?.setNavigationIcon(R.drawable.ic_arrow_back_black_24dp)
+        toolbar?.setNavigationContentDescription(androidx.appcompat.R.string.abc_action_bar_up_description)
+        toolbar?.navigationIcon?.setTint(resolveThemeColor(android.R.attr.textColorSecondary))
     }
 
     override fun requestDefaultSms() {
@@ -492,7 +529,8 @@ class MainActivity : QkThemedActivity(), MainView {
     }
 
     override fun showArchivedSnackbar() {
-        Snackbar.make(drawerLayout, R.string.toast_archived, Snackbar.LENGTH_LONG).apply {
+        Snackbar.make(mainLayout, R.string.toast_archived, Snackbar.LENGTH_LONG).apply {
+            anchorView = navigationBar
             setAction(R.string.button_undo) { undoArchiveIntent.onNext(Unit) }
             setActionTextColor(colors.theme().theme)
             show()

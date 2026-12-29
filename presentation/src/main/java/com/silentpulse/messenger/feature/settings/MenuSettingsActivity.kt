@@ -1,0 +1,131 @@
+package com.silentpulse.messenger.feature.settings
+
+import android.annotation.SuppressLint
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.view.isVisible
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.RecyclerView
+import com.silentpulse.messenger.R
+import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.feature.main.MenuEntry
+import com.silentpulse.messenger.feature.main.MenuLayout
+import dagger.android.AndroidInjection
+
+/** Chooses and orders the bottom bar's icons. Every change is saved and applied immediately. */
+class MenuSettingsActivity : QkThemedActivity() {
+
+    // Null marks the heading that separates the bar's entries from the rest.
+    private val rows = mutableListOf<MenuEntry?>()
+    private val adapter = Adapter()
+    private val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+        ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0
+    ) {
+        override fun isLongPressDragEnabled() = true
+
+        override fun getMovementFlags(recyclerView: RecyclerView, holder: RecyclerView.ViewHolder) =
+            if (rows.getOrNull(holder.bindingAdapterPosition) == null) 0 else super.getMovementFlags(recyclerView, holder)
+
+        override fun onMove(
+            recyclerView: RecyclerView, holder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder
+        ): Boolean {
+            val from = holder.bindingAdapterPosition
+            val to = target.bindingAdapterPosition
+            if (from < 0 || to < 0) return false
+            rows.add(to, rows.removeAt(from))
+            adapter.notifyItemMoved(from, to)
+            return true
+        }
+
+        override fun onSwiped(holder: RecyclerView.ViewHolder, direction: Int) = Unit
+
+        override fun clearView(recyclerView: RecyclerView, holder: RecyclerView.ViewHolder) {
+            super.clearView(recyclerView, holder)
+            recyclerView.post { save(current()) }
+        }
+    })
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        AndroidInjection.inject(this)
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.menu_settings_activity)
+        title = getString(R.string.menu_settings_title)
+        showBackButton(true)
+        show(MenuLayout.decode(prefs.menuLayout.get()))
+        findViewById<RecyclerView>(R.id.menuEntries).let { list ->
+            list.adapter = adapter
+            touchHelper.attachToRecyclerView(list)
+        }
+        findViewById<View>(R.id.reset).setOnClickListener { save(MenuLayout.DEFAULT) }
+    }
+
+    private fun current(): MenuLayout {
+        val divider = rows.indexOf(null)
+        return MenuLayout.of(rows.take(divider).filterNotNull(), rows.drop(divider).filterNotNull())
+    }
+
+    private fun save(layout: MenuLayout) {
+        prefs.menuLayout.set(layout.encode())
+        show(layout)
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private fun show(layout: MenuLayout) {
+        rows.clear()
+        rows += layout.bar
+        rows += null
+        rows += layout.more
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toggle(entry: MenuEntry) {
+        val layout = current()
+        when {
+            entry in layout.bar -> save(MenuLayout.of(layout.bar - entry, listOf(entry) + layout.more))
+            layout.bar.size < MenuLayout.MAX_BAR -> save(MenuLayout.of(layout.bar + entry, layout.more))
+            else -> Toast.makeText(this, getString(R.string.menu_settings_full, MenuLayout.MAX_BAR), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private class Holder(view: View) : RecyclerView.ViewHolder(view)
+
+    private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = rows.size
+
+        override fun getItemViewType(position: Int) =
+            if (rows[position] == null) R.layout.menu_settings_heading else R.layout.menu_settings_item
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val holder = Holder(LayoutInflater.from(parent.context).inflate(viewType, parent, false))
+            holder.itemView.findViewById<View>(R.id.drag)?.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) touchHelper.startDrag(holder)
+                false
+            }
+            holder.itemView.findViewById<View>(R.id.toggle)?.setOnClickListener {
+                rows.getOrNull(holder.bindingAdapterPosition)?.let(::toggle)
+            }
+            return holder
+        }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val entry = rows[position] ?: return
+            val inBar = position < rows.indexOf(null)
+            holder.itemView.findViewById<ImageView>(R.id.icon).setImageResource(entry.icon)
+            holder.itemView.findViewById<TextView>(R.id.title).setText(entry.title)
+            holder.itemView.findViewById<ImageView>(R.id.toggle).apply {
+                setImageResource(if (inBar) R.drawable.ic_remove_black_24dp else R.drawable.ic_add_black_24dp)
+                contentDescription = getString(
+                    if (inBar) R.string.menu_settings_remove else R.string.menu_settings_add, getString(entry.title)
+                )
+                isVisible = true
+            }
+        }
+    }
+}

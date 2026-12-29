@@ -264,6 +264,7 @@ class MainViewModel @Inject constructor(
                             }
                             else -> newState { copy(hasError = true) }
                         }
+                        NavItem.CONTACTS -> navigator.showAddressBook()
                         NavItem.BACKUP -> navigator.showBackup()
                         NavItem.SCHEDULED -> navigator.showScheduled()
                         NavItem.BLOCKING -> navigator.showBlockedConversations()

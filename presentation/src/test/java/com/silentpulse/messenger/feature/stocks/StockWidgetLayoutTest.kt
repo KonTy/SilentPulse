@@ -1,5 +1,8 @@
 package com.silentpulse.messenger.feature.stocks
 
+import com.silentpulse.messenger.R
+import com.silentpulse.messenger.feature.main.MenuEntry
+import com.silentpulse.messenger.feature.main.NavItem
 import org.junit.Assert.*
 import org.junit.Test
 import org.w3c.dom.Element
@@ -46,12 +49,8 @@ class StockWidgetLayoutTest {
 
     @Test
     fun `stocks has a real drawer entry and private themed settings hub with empty state and backup access`() {
-        val drawer = xml("res/layout/drawer_view.xml").elements("LinearLayout").single {
-            it.android("id") == "@+id/stocks"
-        }
-        assertEquals("@style/DrawerRow", drawer.getAttribute("style"))
-        assertEquals("@string/drawer_stocks",
-            drawer.elements("com.silentpulse.messenger.common.widget.QkTextView").single().android("text"))
+        assertEquals(R.string.drawer_stocks, MenuEntry.STOCKS.title)
+        assertEquals(NavItem.STOCKS, MenuEntry.STOCKS.nav)
         val activity = xml("AndroidManifest.xml").elements("activity").single {
             it.android("name") == ".feature.stocks.StockSettingsActivity"
         }

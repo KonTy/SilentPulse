@@ -1,0 +1,3 @@
+* Contacts: view, search, edit, share and pick contacts, with a separate launcher icon
+* Import and export all contacts as a vCard (.vcf) file
+* Main menu moved from the left drawer to a bottom bar with icons you can choose and reorder

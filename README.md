@@ -172,7 +172,7 @@ Qualified city weather additionally checks country and state/region, so a Louisi
 
 Add **SilentPulse Stocks** from the widget picker. Enter Yahoo Finance symbols in your preferred order (for example `AAPL, MSFT, ^DJI, GC=F, BTC-USD`), choose a layout and save. Each widget has an independent watchlist, background, text color and refresh interval.
 
-The main navigation drawer now includes **Stocks**, beside the other app features. It lists installed stock widgets and opens the settings for the selected instance, with a shortcut to **Settings backup**. If there are no stock widgets, it explains how to add one; remembered watchlists and imported presets are not erased. Returning to the page refreshes the widget list, and a removed widget cannot be accidentally edited.
+The bottom bar's **More** menu includes **Stocks**, beside the other app features. It lists installed stock widgets and opens the settings for the selected instance, with a shortcut to **Settings backup**. If there are no stock widgets, it explains how to add one; remembered watchlists and imported presets are not erased. Returning to the page refreshes the widget list, and a removed widget cannot be accidentally edited.
 
 - **Compact:** one line per symbol with price/currency and signed daily absolute/percentage change. Positive changes are green, negative changes red, and unchanged or unknown changes neutral.
 - **Dense:** larger 14sp base text in tighter, borderless rows showing ticker, price and signed percentage change. Enable **Two columns** to put two stocks on each row; hiding currency labels allows two columns at narrower sizes. Large fonts or narrow widgets fall back to one column. Cached quotes are marked with `*`.
@@ -217,6 +217,14 @@ Quotes and five-minute chart samples use **Yahoo Finance's unofficial, keyless c
 This is not a live trading feed: quotes may be delayed, rate-limited or unavailable, and charts show the latest session returned by Yahoo rather than invented out-of-hours data. Mutual funds may publish NAV only once daily and have no intraday line chart; the widget does not invent samples. Daily changes use the provider's previous close, not the first chart point. Cards show the provider's quote time; the header shows when requests were checked. Failed or overdue cached quotes are labeled, missing prices never become zero, and missing chart samples remain gaps. The unofficial API can change without notice. Holdings, price alerts and trading are not included.
 
 Removing the last stock widget cancels scheduled work and clears its separate quote cache, **but keeps the last-used watchlist and its groups** in private app storage. Adding a new widget pre-fills the most recently saved or removed list, so it does not need to be typed again. Multiple installed widgets remain independent; deleting one does not change the others.
+
+## Contacts
+
+Open **Contacts** from its own launcher icon or the bottom bar. It lists, searches, creates, edits, stars, shares and deletes contacts, and answers other apps' requests to view, add or pick a contact. Android has no "default contacts app" setting: the first time another app opens a contact, choose SilentPulse and **Always**.
+
+Contacts live in Android's shared contacts database, so the dialer and other apps keep working. **New and imported contacts are stored on the device only**, never in a synced account, so back them up with an export. Editing or deleting a contact that belongs to a synced account changes it there too, through that account's own sync.
+
+**Export contacts** writes a vCard 3.0 (`.vcf`) file, including photos, using the local document picker. The file is unencrypted. **Import contacts**, or opening a `.vcf` file, reads vCard 2.1, 3.0 and 4.0. A contact is skipped only if one with the same name already has every imported detail, so importing a file twice is safe. Contact groups, ringtones, and data private to other apps are not exported.
 
 ## Settings export and restore
 

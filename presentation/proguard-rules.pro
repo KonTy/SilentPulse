@@ -23,6 +23,12 @@
 -dontwarn org.apache.log.**
 -dontwarn org.apache.log4j.**
 -dontwarn org.python.core.**
+# Property versions and parameter values are discovered by reflection.
+-keep class ezvcard.VCardVersion { *; }
+-keep class ezvcard.VCardDataType { *; }
+-keep class ezvcard.SupportedVersions { *; }
+-keep class ezvcard.parameter.** { *; }
+-keep class ezvcard.property.** { *; }
 
 # okio
 -dontwarn okio.**

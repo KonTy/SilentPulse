@@ -74,8 +74,8 @@ android {
         applicationId "com.silentpulse.messenger"
         minSdkVersion 21
         targetSdkVersion 35
-        versionCode 22
-        versionName "1.1.1"
+        versionCode 23
+        versionName "1.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -217,6 +217,7 @@ dependencies {
     implementation "androidx.constraintlayout:constraintlayout:$androidx_constraintlayout_version"
     implementation "androidx.core:core-ktx:$androidx_core_version"
     implementation "androidx.emoji2:emoji2:1.5.0"
+    implementation "androidx.exifinterface:exifinterface:$androidx_exifinterface_version"
     implementation "androidx.viewpager2:viewpager2:$androidx_viewpager_version"
     implementation "com.google.android.material:material:$material_version"
 

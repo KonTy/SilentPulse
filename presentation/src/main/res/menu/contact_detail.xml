@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/star"
+        android:icon="@drawable/ic_star_border_black_24dp"
+        android:title="@string/contact_star"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/edit"
+        android:icon="@drawable/ic_edit_black_24dp"
+        android:title="@string/contact_edit"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/share"
+        android:title="@string/contact_share"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/delete"
+        android:title="@string/button_delete"
+        app:showAsAction="never" />
+
+</menu>

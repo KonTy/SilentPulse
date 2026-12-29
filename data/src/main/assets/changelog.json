@@ -1,5 +1,16 @@
 [
   {
+    "versionCode": "23",
+    "versionName": "1.2.0",
+    "added": [
+      "Contacts: view, search, edit, import and export",
+      "Choose and reorder the bottom menu's icons in Settings"
+    ],
+    "improved": [
+      "Main menu moved from the left to the bottom"
+    ]
+  },
+  {
     "versionCode": "2218",
     "versionName": "3.9.4",
     "fixed": [

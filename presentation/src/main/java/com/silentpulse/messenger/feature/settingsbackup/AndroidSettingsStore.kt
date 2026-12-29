@@ -70,7 +70,7 @@ class AndroidSettingsStore(private val context: Context) : SettingsStore {
                 "notifAction1" to 5, "notifAction2" to 6, "notifAction3" to 0,
                 "qkreply" to (Build.VERSION.SDK_INT < 24), "qkreplyTapDismiss" to true,
                 "sendDelay" to 0, "swipeRight" to 1, "swipeLeft" to 1, "autoEmoji" to true,
-                "delivery" to false, "signature" to "", "unicode" to false, "mobileOnly" to false,
+                "delivery" to false, "signature" to "", "menu_layout" to "", "unicode" to false, "mobileOnly" to false,
                 "longAsMms" to false, "mmsSize" to 300, "notifications" to true,
                 "notification_previews" to 0, "wake" to false, "vibration" to true,
                 "drive_mode_read_sms" to true, "drive_mode_read_all_notif" to false,

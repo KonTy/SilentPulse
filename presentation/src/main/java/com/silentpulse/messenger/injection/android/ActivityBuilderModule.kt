@@ -18,6 +18,9 @@
  */
 package com.silentpulse.messenger.injection.android
 
+import com.silentpulse.messenger.feature.addressbook.AddressBookActivity
+import com.silentpulse.messenger.feature.addressbook.ContactDetailActivity
+import com.silentpulse.messenger.feature.addressbook.ContactEditActivity
 import com.silentpulse.messenger.feature.assistant.AssistantActivity
 import com.silentpulse.messenger.feature.assistant.NotificationReaderActivity
 import com.silentpulse.messenger.feature.backup.BackupActivity
@@ -41,6 +44,7 @@ import com.silentpulse.messenger.feature.qkreply.QkReplyActivity
 import com.silentpulse.messenger.feature.qkreply.QkReplyActivityModule
 import com.silentpulse.messenger.feature.scheduled.ScheduledActivity
 import com.silentpulse.messenger.feature.scheduled.ScheduledActivityModule
+import com.silentpulse.messenger.feature.settings.MenuSettingsActivity
 import com.silentpulse.messenger.feature.settings.SettingsActivity
 import com.silentpulse.messenger.feature.settingsbackup.SettingsBackupActivity
 import com.silentpulse.messenger.feature.stocks.StockSettingsActivity
@@ -109,6 +113,10 @@ abstract class ActivityBuilderModule {
 
     @ActivityScope
     @ContributesAndroidInjector(modules = [])
+    abstract fun bindMenuSettingsActivity(): MenuSettingsActivity
+
+    @ActivityScope
+    @ContributesAndroidInjector(modules = [])
     abstract fun bindSettingsBackupActivity(): SettingsBackupActivity
 
     @ActivityScope
@@ -142,5 +150,17 @@ abstract class ActivityBuilderModule {
     @ActivityScope
     @ContributesAndroidInjector(modules = [])
     abstract fun bindLocationSharingSettingsActivity(): LocationSharingSettingsActivity
+
+    @ActivityScope
+    @ContributesAndroidInjector(modules = [])
+    abstract fun bindAddressBookActivity(): AddressBookActivity
+
+    @ActivityScope
+    @ContributesAndroidInjector(modules = [])
+    abstract fun bindContactDetailActivity(): ContactDetailActivity
+
+    @ActivityScope
+    @ContributesAndroidInjector(modules = [])
+    abstract fun bindContactEditActivity(): ContactEditActivity
 
 }

@@ -149,6 +149,10 @@ class SettingsPresenter @Inject constructor(
 
                         R.id.locationSharingPref -> navigator.showLocationSharingSettings()
 
+                        R.id.bottomMenu -> context.startActivity(
+                            Intent(context, MenuSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+
                         R.id.settingsBackup -> context.startActivity(
                             Intent(context, SettingsBackupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )

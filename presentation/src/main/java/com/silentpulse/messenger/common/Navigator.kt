@@ -31,6 +31,8 @@ import android.provider.Telephony
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.silentpulse.messenger.BuildConfig
+import com.silentpulse.messenger.feature.addressbook.AddressBookActivity
+import com.silentpulse.messenger.feature.addressbook.ContactDetailActivity
 import com.silentpulse.messenger.feature.backup.BackupActivity
 import com.silentpulse.messenger.feature.blocking.BlockingActivity
 import com.silentpulse.messenger.feature.compose.ComposeActivity
@@ -130,6 +132,10 @@ class Navigator @Inject constructor(
         startActivity(intent)
     }
 
+    fun showAddressBook() {
+        startActivity(Intent(context, AddressBookActivity::class.java))
+    }
+
     fun showBackup() {
         analyticsManager.track("Viewed Backup")
         startActivity(Intent(context, BackupActivity::class.java))
@@ -182,7 +188,7 @@ class Navigator @Inject constructor(
     }
 
     fun showChangelog() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/moezbhatti/qksms/releases"))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/KonTy/SilentPulse/releases"))
         startActivityExternal(intent)
     }
 
@@ -272,18 +278,18 @@ class Navigator @Inject constructor(
     }
 
     fun addContact(address: String) {
-        val intent = Intent(Intent.ACTION_INSERT)
-                .setType(ContactsContract.Contacts.CONTENT_TYPE)
+        val intent = Intent(context, AddressBookActivity::class.java)
+                .setAction(Intent.ACTION_INSERT_OR_EDIT)
                 .putExtra(ContactsContract.Intents.Insert.PHONE, address)
 
-        startActivityExternal(intent)
+        startActivity(intent)
     }
 
     fun showContact(lookupKey: String) {
-        val intent = Intent(Intent.ACTION_VIEW)
+        val intent = Intent(context, ContactDetailActivity::class.java)
                 .setData(Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI, lookupKey))
 
-        startActivityExternal(intent)
+        startActivity(intent)
     }
 
     fun viewFile(file: File) {
