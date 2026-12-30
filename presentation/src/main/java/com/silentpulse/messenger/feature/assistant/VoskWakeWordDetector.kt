@@ -2,7 +2,6 @@ package com.silentpulse.messenger.feature.assistant
 
 import android.content.Context
 import com.silentpulse.messenger.feature.drivemode.MicrophoneInput
-import com.silentpulse.messenger.feature.drivemode.OwnSpeech
 import com.silentpulse.messenger.feature.drivemode.SpeechLog as Log
 import com.silentpulse.messenger.feature.drivemode.UtteranceAudio
 import com.silentpulse.messenger.feature.drivemode.VoiceInteractor
@@ -19,11 +18,8 @@ import org.vosk.Recognizer
  */
 class VoskWakeWordDetector(private val context: Context, private val wakeWord: String) {
 
-    /**
-     * @property command what was said straight after the wake word, or null if nothing was clearly understood
-     * @property stop whether it was not the wake word but one of the [StopPhrases]
-     */
-    class Detection(val command: String?, val stop: Boolean = false)
+    /** @property command what was said straight after the wake word, or null if nothing was clearly understood */
+    class Detection(val command: String?)
 
     private var model: Model? = null
     private var listener: VoskListener<Detection>? = null
@@ -47,23 +43,16 @@ class VoskWakeWordDetector(private val context: Context, private val wakeWord: S
     /** False when the wake word can never be heard, because the model does not know it. */
     fun canHearWakeWord(): Boolean = model?.let { WakeWordVocabulary.unknownWords(it, wakeWord).isEmpty() } ?: false
 
-    /**
-     * Starts listening, replacing any earlier session. Listening ends when the wake word is heard or on an error.
-     *
-     * @param whileSpeaking listens during the app's own speech, also for the [StopPhrases]
-     */
-    fun start(whileSpeaking: Boolean = false, onDetected: (Detection) -> Unit, onError: () -> Unit) {
+    /** Starts listening, replacing any earlier session. Listening ends when the wake word is heard or on an error. */
+    fun start(onDetected: (Detection) -> Unit, onError: () -> Unit) {
         val model = model ?: return onError()
         stop()
         listener = VoskListener(
             previous = listener,
             model = { model },
-            grammar = JSONArray(
-                (WakeWordMatcher.vocabulary(wakeWord) + if (whileSpeaking) StopPhrases.vocabulary else emptyList()).distinct()
-            ).toString(),
-            withoutEcho = whileSpeaking,
-            ignoreAudio = { !whileSpeaking && VoiceInteractor.isAnySpeaking },
-            interpret = { json, audio -> detect(model, json, audio, whileSpeaking) },
+            grammar = JSONArray(WakeWordMatcher.vocabulary(wakeWord)).toString(),
+            ignoreAudio = { VoiceInteractor.isAnySpeaking },
+            interpret = { json, audio -> detect(model, json, audio) },
             onEnd = { outcome ->
                 if (outcome is VoskListener.Outcome.Heard) onDetected(outcome.result) else {
                     Log.e(TAG, "Wake word listening failed")
@@ -86,11 +75,9 @@ class VoskWakeWordDetector(private val context: Context, private val wakeWord: S
         listener?.whenFinished(model::close) ?: model.close()
     }
 
-    private fun detect(model: Model, json: String, audio: UtteranceAudio, whileSpeaking: Boolean): Detection? {
+    private fun detect(model: Model, json: String, audio: UtteranceAudio): Detection? {
         val heard = words(json)
-        if (whileSpeaking && StopPhrases.isIn(heard, OwnSpeech::saidRecently)) return Detection(null, stop = true)
         val match = WakeWordMatcher.find(heard, wakeWord) ?: return null
-        if (whileSpeaking && OwnSpeech.saidRecently(WakeWordMatcher.normalize(wakeWord))) return null
         Log.d(TAG, "[FIRE]")
         // Transcribing takes a moment, so only do it when something followed the wake word
         val command = if (match == heard.size) null else WakeWordMatcher.commandAfter(transcribe(model, audio), wakeWord)

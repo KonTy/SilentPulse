@@ -516,7 +516,7 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
     }
 
     private fun showKeyword(word: String) {
-        currentKeywordSummary.text = "Current word: $word\nTo end a long answer, say “stop reading” or the trigger word."
+        currentKeywordSummary.text = "Current word: $word"
     }
 
     private fun saveKeyword(word: String) {

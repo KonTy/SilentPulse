@@ -109,7 +109,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     /** Changes whenever listening for a command ends, so that late results from it are ignored. */
     private var commandToken = 0
     private var wakeWordFailures = 0
-    private var listeningForStop = false
     /** Changes whenever a conversation ends. See [whileCurrent]. */
     @Volatile private var conversation = 0
     private val microphone by lazy { appComponent.microphoneArbiter() }
@@ -156,8 +155,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         private const val ERROR_RETRY_DELAY_MS = 2_000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
         private const val SETTINGS_DELAY_MS = 500L
-        /** Shorter speech is over before it can be stopped by voice. */
-        private const val LONG_SPEECH_CHARS = 60
         /** Usually another app is using the microphone for a moment, so listening for the wake word continues. */
         private val MICROPHONE_ERRORS = setOf("audio_error", "mic_silenced", "vosk_error")
     }
@@ -382,6 +379,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             builder.addAction(0, "Enable overlay", overlayPendingIntent)
         }
 
+        val stopSpeaking = PendingIntent.getBroadcast(
+            this,
+            701,
+            Intent(WidgetPrefs.ACTION_STOP_SPEAKING).setPackage(packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        builder.addAction(0, "Stop reading", stopSpeaking)
+
         return builder.build()
     }
 
@@ -527,7 +532,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         waitingForWakeWord = true
         if (microphone.holder != null) return
         Log.d(TAG, "Starting Vosk wake word detection")
-        listeningForStop = false
         wakeWordDetector?.start(
             onDetected = { detection ->
                 if (destroyed || !beginConversation()) return@start
@@ -556,24 +560,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    /** Lets the user end a long answer by voice. Lasts until the microphone is needed for something else. */
-    private fun listenForStop() {
-        if (listeningForStop || destroyed || !voskModelReady || microphone.holder != MicrophoneArbiter.User.ASSISTANT) return
-        listeningForStop = true
-        wakeWordDetector?.start(
-            whileSpeaking = true,
-            onDetected = { detection ->
-                listeningForStop = false
-                if (destroyed) return@start
-                if (detection.stop) return@start stopSpeaking()
-                cancelCompanionInteraction()
-                stopCommand()
-                voiceInteractor.interrupt { if (!destroyed && beginConversation()) answerWakeWord(detection) }
-            },
-            onError = { listeningForStop = false }
-        )
-    }
-
     private val retryWakeWord = Runnable { if (waitingForWakeWord) startWakeWordDetection() }
 
     /** Returns false when Drive Mode is talking to the user. The wake word is then heard again afterwards. */
@@ -585,7 +571,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
     private fun stopWakeWordDetection() {
         mainHandler.removeCallbacks(retryWakeWord)
-        listeningForStop = false
         wakeWordDetector?.stop()
     }
 
@@ -1529,7 +1514,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
      */
     private fun speak(text: String, onDone: (() -> Unit)? = null) {
         Log.d(TAG, "TTS speech requested")
-        if (text.length >= LONG_SPEECH_CHARS) listenForStop()
         voiceInteractor.speak(text, onDone ?: {})
     }
 
@@ -1539,13 +1523,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
      * AndroidTtsEngine.speak() uses QUEUE_ADD so this is a plain delegation.
      */
     private fun speakQueued(text: String) {
-        listenForStop()
         voiceInteractor.speak(text)
     }
 
     /** Reads an answer from the web aloud while the page is still writing it. */
     private fun askWeb(query: String, source: WebAiSearchScraper.Source, onNothing: () -> Unit) {
-        listenForStop()
         webAiSearchScraper.ask(query, source, onText = whileCurrent { speakQueued(it) }, onEnd = whileCurrent { end ->
             when (end) {
                 AnswerCollector.End.NONE -> onNothing()

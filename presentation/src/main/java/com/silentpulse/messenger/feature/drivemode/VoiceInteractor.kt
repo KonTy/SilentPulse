@@ -122,7 +122,6 @@ class VoiceInteractor internal constructor(
             return
         }
         speaking = true
-        OwnSpeech.begin(utterance.text)
         Timber.d("VoiceInteractor: submitting offline speech")
         ttsEngine.speak(utterance.text, onError = { code ->
             mainHandler.post { if (token == generation) reportFailure(code) }

@@ -16,6 +16,7 @@ class AnswerTextTest {
         fun formula(source: String) = AnswerText.toSpeech("\uE000$source\uE001")
         assertEquals("x equals minus b plus or minus the square root of b squared minus 4 a c over 2 a",
             formula("x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"))
+        assertEquals("3 squared minus 5 times 3", formula("(3)^2 - 5(3)"))
         assertEquals("E equals m c squared", formula("E = mc^2"))
         assertEquals("x equals 3", formula("x = \\mathbf{3}"))
         assertEquals("", formula("\\left\\{"))

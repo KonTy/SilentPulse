@@ -15,7 +15,6 @@ import org.vosk.Recognizer
  * @param model loaded or fetched on the session's thread
  * @param grammar the only words to listen for, or null for ordinary speech
  * @param timeoutMs how long to listen, or null for no limit
- * @param withoutEcho listens while the app itself is talking, by removing its voice from the audio
  * @param ignoreAudio true while the app itself is talking
  * @param interpret turns a finished utterance into a result, or null to keep listening. Runs on the session's thread
  * and receives the recognizer's JSON and the utterance's audio.
@@ -26,7 +25,6 @@ class VoskListener<T : Any>(
     private val model: () -> Model,
     private val grammar: String? = null,
     private val timeoutMs: Long? = null,
-    private val withoutEcho: Boolean = false,
     private val ignoreAudio: () -> Boolean = { false },
     private val interpret: (json: String, audio: UtteranceAudio) -> T?,
     private val onEnd: (Outcome<T>) -> Unit
@@ -80,7 +78,7 @@ class VoskListener<T : Any>(
         recognizer.use {
             recognizer.setWords(true)
             if (!active) return Outcome.TimedOut
-            MicrophoneInput.open(withoutEcho).use { microphone ->
+            MicrophoneInput.open().use { microphone ->
                 val chunk = ShortArray(CHUNK)
                 val utterance = UtteranceAudio(MAX_UTTERANCE)
                 val deadline = timeoutMs?.let { System.nanoTime() + it * 1_000_000 }
