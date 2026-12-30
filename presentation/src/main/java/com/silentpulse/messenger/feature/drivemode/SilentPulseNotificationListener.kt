@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -59,12 +60,15 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     private var listenState = ListenState.IDLE
         set(value) {
             field = value
-            if (value == ListenState.IDLE) microphone.release(MicrophoneArbiter.User.DRIVE_MODE)
+            if (value == ListenState.IDLE) endConversation()
         }
     private class IncomingMessage(val sbn: StatusBarNotification, val sender: String, val text: String)
     /** The latest message that arrived while the assistant was in a conversation. */
     private var waitingMessage: IncomingMessage? = null
     private val stopWaiting = Runnable { waitingMessage?.let { startReading(it, force = true) } }
+    private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == WidgetPrefs.KEY_NOTIF_READER && !isDriveModeEnabled()) stopReading()
+    }
     private val microphoneListener: () -> Unit = {
         if (microphone.holder == null) waitingMessage?.let { startReading(it) }
     }
@@ -230,6 +234,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         appComponent.inject(this)
         sInstance = this
         microphone.addListener(microphoneListener)
+        prefs().registerOnSharedPreferenceChangeListener(settingsListener)
         Timber.d("Drive Mode listener: onCreate")
         voiceInteractor = VoiceInteractor(applicationContext, onFailure = { stopReading() })
     }
@@ -239,14 +244,14 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         listenerConnected = true
         // Invalidate any cached STT engine so the factory picks the right engine
         // (fixes stale Whisper cache after preference/code changes)
-        cachedSttEngine?.shutdown()
-        cachedSttEngine = null
+        stopReading()
         Timber.d("Drive Mode listener: CONNECTED")
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         listenerConnected = false
+        stopReading()
         Timber.w("Drive Mode listener: DISCONNECTED - requesting rebind")
         requestRebind(ComponentName(this, SilentPulseNotificationListener::class.java))
     }
@@ -301,6 +306,11 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
     /** Reads [message] aloud, or waits for the assistant to finish its conversation first. */
     private fun startReading(message: IncomingMessage, force: Boolean = false) {
+        // It may have been turned off while the message was waiting
+        if (!isDriveModeEnabled()) {
+            waitingMessage = null
+            return
+        }
         if (!microphone.claim(MicrophoneArbiter.User.DRIVE_MODE, force)) {
             if (waitingMessage == null) mainHandler.postDelayed(stopWaiting, MAX_ASSISTANT_WAIT_MS)
             waitingMessage = message
@@ -341,11 +351,13 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
         sbn?.key?.let { clearStoredNotification(it) }
+        if (waitingMessage?.sbn?.key == sbn?.key) waitingMessage = null
     }
 
     override fun onDestroy() {
         super.onDestroy()
         sInstance = null
+        prefs().unregisterOnSharedPreferenceChangeListener(settingsListener)
         microphone.removeListener(microphoneListener)
         mainHandler.removeCallbacksAndMessages(null)
         waitingMessage = null
@@ -370,6 +382,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
             // ── Voice command state machine ────────────────────────────────────────
 
     private fun startCommandListening() {
+        if (listenState == ListenState.IDLE) return
         if (!hasRecordPermission()) {
             speak("Microphone permission is required for voice commands.")
             listenState = ListenState.IDLE
@@ -556,6 +569,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     }
 
     private fun startReplyListening() {
+        if (listenState == ListenState.IDLE) return
         if (!hasRecordPermission()) {
             speak("Microphone permission required.")
             listenState = ListenState.IDLE
@@ -732,12 +746,14 @@ class SilentPulseNotificationListener : NotificationListenerService() {
                 Timber.d("STT result received")
                 if (recognizedText.isNotBlank()) {
                     mainHandler.post {
+                        if (sessionId != sttSessionId) return@post
                         stopMicService()
                         onResult(recognizedText)
                     }
                 } else {
                     // Empty result - treat like no match
                     mainHandler.post {
+                        if (sessionId != sttSessionId) return@post
                         if (listenState == ListenState.AWAITING_COMMAND) {
                             retryOrGiveUp("Say dismiss, delete, reply, repeat, or stop.")
                         } else if (listenState == ListenState.AWAITING_REPLY_TEXT) {
@@ -759,6 +775,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
                 Log.e("DriveModeTTS", "STT error: $errorCode (attempt $totalVoiceAttempts/$MAX_VOICE_ATTEMPTS)")
                 Timber.e("STT error: $errorCode")
                 mainHandler.post {
+                    if (sessionId != sttSessionId) return@post
                     stopMicService()
                     val userMsg = when (errorCode) {
                         "mic_silenced" ->
@@ -831,6 +848,17 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         }
     }
 
+    /** Forgets everything about the current message, so that nothing said later can still apply to it. */
+    private fun endConversation() {
+        sttSessionId++
+        cachedSttEngine?.stopListening()
+        pendingNotification = null
+        confirmWorkflow?.reset()
+        confirmWorkflow = null
+        totalVoiceAttempts = 0
+        microphone.release(MicrophoneArbiter.User.DRIVE_MODE)
+    }
+
     private fun stopListeningNow() {
         // Stop recording but keep the engine alive (model stays in memory)
         cachedSttEngine?.stopListening()
@@ -852,11 +880,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         cachedSttEngine = null
         // Reset all state machine variables.
         waitingMessage = null
-        pendingNotification = null
-        confirmWorkflow?.reset()
-        confirmWorkflow = null
         listenState = ListenState.IDLE
-        totalVoiceAttempts = 0
         recentlySpoken.clear()
         // interrupt() stops TTS and fires the resume lambda on the main thread.
         voiceInteractor.interrupt()

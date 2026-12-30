@@ -11,6 +11,7 @@ import org.vosk.Recognizer
  * The session's own thread owns the microphone and the native recognizer and always releases both. Vosk's own
  * SpeechService is not used, because losing the microphone there crashes the app.
  *
+ * @param previous the session that this one replaces. Its microphone is released before this one opens it.
  * @param model loaded or fetched on the session's thread
  * @param grammar the only words to listen for, or null for ordinary speech
  * @param timeoutMs how long to listen, or null for no limit
@@ -20,6 +21,7 @@ import org.vosk.Recognizer
  * @param onEnd receives the outcome on the main thread, with everything released, but never after [cancel]
  */
 class VoskListener<T : Any>(
+    private var previous: VoskListener<T>?,
     private val model: () -> Model,
     private val grammar: String? = null,
     private val timeoutMs: Long? = null,
@@ -36,10 +38,9 @@ class VoskListener<T : Any>(
 
     @Volatile private var active = true
 
-    /** Stops listening and waits briefly for the microphone to be released. */
+    /** Stops listening. The microphone is released within a moment, on the session's own thread. */
     fun cancel() {
         active = false
-        join(STOP_TIMEOUT_MS)
     }
 
     /** Runs [action] once this session no longer uses the model. */
@@ -67,10 +68,16 @@ class VoskListener<T : Any>(
     }
 
     private fun listen(): Outcome<T> {
+        previous?.join()
+        // Finished sessions must not be kept in memory by later ones
+        previous = null
+        if (!active) return Outcome.TimedOut
         val model = model()
+        if (!active) return Outcome.TimedOut
         val recognizer = if (grammar == null) Recognizer(model, RATE) else Recognizer(model, RATE, grammar)
         recognizer.use {
             recognizer.setWords(true)
+            if (!active) return Outcome.TimedOut
             MicrophoneInput.open().use { microphone ->
                 val chunk = ShortArray(CHUNK)
                 val utterance = UtteranceAudio(MAX_UTTERANCE)
@@ -107,6 +114,5 @@ class VoskListener<T : Any>(
         const val MAX_UTTERANCE = MicrophoneInput.SAMPLE_RATE * 12
         /** Audio ignored after the app stops speaking, so that it does not hear its own echo. */
         const val ECHO_CHUNKS = 2
-        const val STOP_TIMEOUT_MS = 1_000L
     }
 }

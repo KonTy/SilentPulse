@@ -26,7 +26,6 @@ import com.silentpulse.messenger.compat.SubscriptionManagerCompat
 import com.silentpulse.messenger.interactor.MarkRead
 import com.silentpulse.messenger.interactor.SendMessage
 import com.silentpulse.messenger.repository.ConversationRepository
-import com.silentpulse.messenger.repository.MessageRepository
 import dagger.android.AndroidInjection
 import javax.inject.Inject
 
@@ -34,7 +33,6 @@ class RemoteMessagingReceiver : BroadcastReceiver() {
 
     @Inject lateinit var conversationRepo: ConversationRepository
     @Inject lateinit var markRead: MarkRead
-    @Inject lateinit var messageRepo: MessageRepository
     @Inject lateinit var sendMessage: SendMessage
     @Inject lateinit var subscriptionManager: SubscriptionManagerCompat
 
@@ -48,11 +46,11 @@ class RemoteMessagingReceiver : BroadcastReceiver() {
         val body = remoteInput.getCharSequence("body").toString()
         markRead.execute(listOf(threadId))
 
-        val lastMessage = messageRepo.getMessages(threadId).lastOrNull()
+        val conversation = conversationRepo.getUnmanagedConversation(threadId) ?: return
         val subId = subscriptionManager.activeSubscriptionInfoList
-                .firstOrNull { it.subscriptionId == lastMessage?.subId }
+                .firstOrNull { it.subscriptionId == conversation.lastMessage?.subId }
                 ?.subscriptionId ?: -1
-        val addresses = conversationRepo.getUnmanagedConversation(threadId)?.recipients?.map { it.address } ?: return
+        val addresses = conversation.recipients.map { it.address }
 
         val pendingRepository = goAsync()
         sendMessage.execute(SendMessage.Params(subId, threadId, addresses, body)) { pendingRepository.finish() }

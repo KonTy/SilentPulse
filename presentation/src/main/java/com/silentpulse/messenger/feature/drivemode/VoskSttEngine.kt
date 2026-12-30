@@ -26,12 +26,9 @@ class VoskSttEngine(private val modelPath: String) : SttEngine {
         if (modelPath.isBlank()) return onError("vosk_no_model_path")
         if (!File(modelPath).isDirectory) return onError("vosk_model_not_found")
         stopListening()
-        val previous = listener
         listener = VoskListener(
-            model = {
-                previous?.join()
-                model ?: loadModel().also { model = it }
-            },
+            previous = listener,
+            model = { model ?: loadModel().also { model = it } },
             timeoutMs = TIMEOUT_MS,
             interpret = { json, _ -> JSONObject(json).optString("text").trim() },
             onEnd = { outcome ->

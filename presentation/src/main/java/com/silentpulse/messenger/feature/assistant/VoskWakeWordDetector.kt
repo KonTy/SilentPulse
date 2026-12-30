@@ -48,6 +48,7 @@ class VoskWakeWordDetector(private val context: Context, private val wakeWord: S
         val model = model ?: return onError()
         stop()
         listener = VoskListener(
+            previous = listener,
             model = { model },
             grammar = JSONArray(WakeWordMatcher.vocabulary(wakeWord)).toString(),
             ignoreAudio = { VoiceInteractor.isAnySpeaking },

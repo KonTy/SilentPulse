@@ -48,6 +48,8 @@ class WhisperSttEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var recordingJob: Job? = null
+    /** Changes on every start and stop. Only used on the main thread. */
+    private var session = 0
 
     // Model is loaded once and reused across calls (loading can take 1-3 s for large models)
     @Volatile private var whisperCtx: WhisperContext? = null
@@ -72,12 +74,17 @@ class WhisperSttEngine(
         }
 
         stopListening()
+        val current = session
+        fun <T> deliver(callback: (T) -> Unit): (T) -> Unit = { value ->
+            mainHandler.post { if (current == session) callback(value) }
+        }
         recordingJob = scope.launch {
-            recordAndTranscribe(onResult, onError)
+            recordAndTranscribe(deliver(onResult), deliver(onError))
         }
     }
 
     override fun stopListening() {
+        session++
         recordingJob?.cancel()
         recordingJob = null
     }
@@ -133,7 +140,7 @@ class WhisperSttEngine(
         // race where recording finishes before the model is loaded.
         val ctx = withContext(Dispatchers.IO) { loadModelIfNeeded() }
         if (ctx == null) {
-            mainHandler.post { onError("whisper_model_load_failed") }
+            onError("whisper_model_load_failed")
             return
         }
 
@@ -142,13 +149,13 @@ class WhisperSttEngine(
             record()
         } catch (e: IOException) {
             Timber.e("WhisperSTT: microphone unavailable")
-            mainHandler.post { onError("audio_error") }
+            onError("audio_error")
             return
         }
         coroutineContext.ensureActive()
         if (recording.error != null) {
             Timber.d("WhisperSTT: nothing to transcribe; code=${recording.error}")
-            mainHandler.post { onError(recording.error) }
+            onError(recording.error)
             return
         }
 
@@ -160,16 +167,16 @@ class WhisperSttEngine(
             throw e
         } catch (e: Throwable) {
             Timber.e("WhisperSTT: transcription failed")
-            mainHandler.post { onError("whisper_error") }
+            onError("whisper_error")
             return
         }
 
         Timber.d("WhisperSTT: transcription complete")
 
         if (text.isBlank()) {
-            mainHandler.post { onError("no_match") }
+            onError("no_match")
         } else {
-            mainHandler.post { onResult(text) }
+            onResult(text)
         }
     }
 

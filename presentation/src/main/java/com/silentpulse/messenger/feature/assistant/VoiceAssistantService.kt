@@ -109,6 +109,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     /** Changes whenever listening for a command ends, so that late results from it are ignored. */
     private var commandToken = 0
     private var wakeWordFailures = 0
+    /** Changes whenever a conversation ends. See [whileCurrent]. */
+    @Volatile private var conversation = 0
     private val microphone by lazy { appComponent.microphoneArbiter() }
     /** True between conversations, also while the wake word cannot be heard because Drive Mode is talking. */
     private var waitingForWakeWord = false
@@ -153,6 +155,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         private const val ERROR_RETRY_DELAY_MS = 2_000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
         private const val SETTINGS_DELAY_MS = 500L
+        /** Usually another app is using the microphone for a moment, so listening for the wake word continues. */
+        private val MICROPHONE_ERRORS = setOf("audio_error", "mic_silenced", "vosk_error")
     }
 
     // ── Broadcast receiver for TTS replies from target apps ───────────────────
@@ -215,7 +219,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != WidgetPrefs.ACTION_NEXT_NOTIFICATION) return
             Log.d(TAG, "nextNotifReceiver: advance notif reader")
-            if (notifReaderActive && notifReaderList.isNotEmpty()) {
+            if (notifReaderActive && notifReaderList.isNotEmpty() && beginConversation()) {
                 notifReaderIndex++
                 readCurrentNotification()
             }
@@ -425,7 +429,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             announced = true
             speechFailure = null
             val word = WidgetPrefs.getWakeWord(this@VoiceAssistantService)
-            speak("Voice assistant ready. Say $word to activate.") { startWakeWordDetection() }
+            if (beginConversation()) speak("Voice assistant ready. Say $word to activate.") { startWakeWordDetection() }
         }
     }
 
@@ -505,7 +509,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private fun reportWakeWordFailure(code: String) {
         speechFailure = code
         refreshAssistantNotification()
-        speak(SpeechFailure.message(code))
+        if (microphone.holder == null) speak(SpeechFailure.message(code))
     }
     // ── Phase 1: Vosk keyword spotter (silent, no beeps, low CPU) ───────────
     private fun startWakeWordDetection() {
@@ -544,12 +548,31 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     /** Returns false when Drive Mode is talking to the user. The wake word is then heard again afterwards. */
     private fun beginConversation(): Boolean {
         waitingForWakeWord = !microphone.claim(MicrophoneArbiter.User.ASSISTANT)
+        stopWakeWordDetection()
         return !waitingForWakeWord
     }
 
-    private fun yieldToDriveMode() {
+    private fun stopWakeWordDetection() {
         mainHandler.removeCallbacks(retryWakeWord)
         wakeWordDetector?.stop()
+    }
+
+    /** Wraps the callback of a slow request, so that its answer is dropped if the conversation has ended meanwhile. */
+    private fun <T> whileCurrent(block: (T) -> Unit): (T) -> Unit {
+        val started = conversation
+        return { value -> if (!destroyed && conversation == started) block(value) }
+    }
+    private fun <A, B> whileCurrentPair(block: (A, B) -> Unit): (A, B) -> Unit {
+        val started = conversation
+        return { first, second -> if (!destroyed && conversation == started) block(first, second) }
+    }
+    private fun whileCurrentRun(block: () -> Unit): () -> Unit {
+        val check = whileCurrent<Unit> { block() }
+        return { check(Unit) }
+    }
+
+    private fun yieldToDriveMode() {
+        stopWakeWordDetection()
         if (waitingForWakeWord) return
         // Drive Mode only takes over from a conversation that has gone on for too long
         cancelCompanionInteraction()
@@ -560,6 +583,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
     /** Ends command recognition and every unfinished conversation, so the next command starts afresh. */
     private fun stopCommand() {
+        conversation++
         commandToken++
         isListening = false
         sttRetryCount = 0
@@ -596,8 +620,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             return
         }
         if (!beginConversation()) return
-        wakeWordDetector?.stop()
-        mainHandler.removeCallbacks(retryWakeWord)
         isListening = true
         val token = ++commandToken
         Log.d(TAG, "STT one-shot — listening for command")
@@ -649,6 +671,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                         speak("I didn't catch that. Say ${getWakeWord(this@VoiceAssistantService)} to try again.") {
                             resumeWakeWord()
                         }
+                    }
+                } else if (errorCode in MICROPHONE_ERRORS) {
+                    cancelCompanionInteraction()
+                    speak("The microphone isn't available right now. Say ${getWakeWord(this@VoiceAssistantService)} to try again.") {
+                        resumeWakeWord()
                     }
                 } else {
                     Log.e(TAG, "STT unavailable — waiting for user to correct settings")
@@ -771,15 +798,15 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 speak("Fetching corridor weather. Stand by.") {
                     weatherHandler.fetchAndSpeak(
                         command = c,
-                        onResult  = { finalText -> speak(finalText) { resumeWakeWord() } },
-                        onSegment = { cityText  -> speakQueued(cityText) }
+                        onResult  = whileCurrent { finalText -> speak(finalText) { resumeWakeWord() } },
+                        onSegment = whileCurrent { cityText  -> speakQueued(cityText) }
                     )
                 }
             } else {
                 speak("Checking the weather. One moment.") {
                     weatherHandler.fetchAndSpeak(
                         command  = c,
-                        onResult = { weatherText -> speak(weatherText) { resumeWakeWord() } }
+                        onResult = whileCurrent { weatherText -> speak(weatherText) { resumeWakeWord() } }
                     )
                 }
             }
@@ -788,35 +815,35 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         // ── 3. Built-in: stop navigation ────────────────────────────
         if (navigationHandler.isStopNavigationCommand(c)) {
             Log.d(TAG, "Stop navigation command detected")
-            navigationHandler.stopNavigation(command) { text, onDone ->
+            navigationHandler.stopNavigation(command, whileCurrentPair { text, onDone ->
                 speak(text) { onDone?.invoke(); resumeWakeWord() }
-            }
+            })
             return
         }
         // ── 3b. Built-in: current route ETA / arrival time ─────────────────
         if (navigationHandler.isEtaCommand(c)) {
             Log.d(TAG, "Nav ETA command detected")
-            navigationHandler.handleEta { text, onDone ->
+            navigationHandler.handleEta(whileCurrentPair { text, onDone ->
                 speak(text) { onDone?.invoke(); resumeWakeWord() }
-            }
+            })
             return
         }
         // ── 4. Built-in: navigation / directions ───────────────────────
         if (navigationHandler.isNavigationCommand(c)) {
             Log.d(TAG, "Navigation command detected")
-            navigationHandler.handleNavigation(command) { text, onDone ->
+            navigationHandler.handleNavigation(command, whileCurrentPair { text, onDone ->
                 Log.d(TAG, "Navigation speech callback received")
                 speak(text) { onDone?.invoke(); resumeWakeWord() }
-            }
+            })
             return
         }
         // ── 4. Built-in: drive time queries ────────────────────────────────
         if (driveTimeHandler.isDriveTimeCommand(c)) {
             Log.d(TAG, "Drive time command detected")
             speak("Calculating drive time. One moment.") {
-                driveTimeHandler.fetchAndSpeak(c) { result ->
+                driveTimeHandler.fetchAndSpeak(c, whileCurrent { result ->
                     speak(result) { resumeWakeWord() }
-                }
+                })
             }
             return
         }
@@ -829,14 +856,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         // ── 4c. Audiobook via Voice app ──────────────────────────────────────────────
         if (musicHandler.isBookCommand(c)) {
             speak("Opening your audiobook.") {
-                musicHandler.handleBook(command) { result -> speak(result) { resumeWakeWord() } }
+                musicHandler.handleBook(command, whileCurrent { result -> speak(result) { resumeWakeWord() } })
             }
             return
         }
         // ── 4d. Music playback via VLC ────────────────────────────────────────────────
         if (musicHandler.isMusicCommand(c)) {
             speak("Searching your music library.") {
-                musicHandler.handlePlay(command) { result -> speak(result) { resumeWakeWord() } }
+                musicHandler.handlePlay(command, whileCurrent { result -> speak(result) { resumeWakeWord() } })
             }
             return
         }
@@ -956,9 +983,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (stockQueryHandler.isStockQuery(c)) {
             Log.d(TAG, "Stock query detected")
             speak("Looking up the stock price.") {
-                stockQueryHandler.fetchPrice(command) { answer ->
+                stockQueryHandler.fetchPrice(command, whileCurrent { answer ->
                     speak(answer) { resumeWakeWord() }
-                }
+                })
             }
             return
         }
@@ -970,11 +997,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (isBingClear) {
             Log.d(TAG, "Bing clear session command")
             speak("Clearing Bing session.") {
-                webAiSearchScraper.clearBingSession {
+                webAiSearchScraper.clearBingSession(whileCurrentRun {
                     speak("Bing session cleared. Say bing followed by your question to start fresh.") {
                         resumeWakeWord()
                     }
-                }
+                })
             }
             return
         }
@@ -990,11 +1017,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (isLeoClear) {
             Log.d(TAG, "Leo clear session command")
             speak("Clearing Brave session.") {
-                webAiSearchScraper.clearLeoSession {
+                webAiSearchScraper.clearLeoSession(whileCurrentRun {
                     speak("Brave session cleared. Say brave followed by your question to start fresh.") {
                         resumeWakeWord()
                     }
-                }
+                })
             }
             return
         }
@@ -1005,8 +1032,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 Log.d(TAG, "Leo query requested")
                 speak("Asking Brave.") {
                     webAiSearchScraper.searchStreaming(leoQuery, WebAiSearchScraper.Source.LEO,
-                        onChunk = { paragraph -> speakQueued(paragraph) },
-                        onDone  = { fullAnswer ->
+                        onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
+                        onDone  = whileCurrent { fullAnswer ->
                             if (fullAnswer == null) {
                                 speak("Brave didn't have an answer. Try rephrasing or say brave clear to start fresh.") {
                                     resumeWakeWord()
@@ -1029,16 +1056,16 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 Log.d(TAG, "Bing query requested")
                 speak("Asking Bing.") {
                     webAiSearchScraper.searchStreaming(bingQuery, WebAiSearchScraper.Source.BING,
-                        onChunk = { paragraph -> speakQueued(paragraph) },
-                        onDone  = { answer ->
+                        onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
+                        onDone  = whileCurrent { answer ->
                             if (answer != null) {
                                 Log.d(TAG, "Bing answer received")
                                 speak(" ") { resumeWakeWord() }
                             } else {
                                 if (braveSearchHandler.hasApiKey()) {
-                                    braveSearchHandler.search(bingQuery) { braveAnswer ->
+                                    braveSearchHandler.search(bingQuery, whileCurrent { braveAnswer ->
                                         speak(braveAnswer) { resumeWakeWord() }
-                                    }
+                                    })
                                 } else {
                                     speak("Bing didn't have an answer for that. Try rephrasing or asking without the bing prefix.") {
                                         resumeWakeWord()
@@ -1061,16 +1088,16 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             Log.d(TAG, "General query — trying Brave AI")
             speak("Let me look that up.") {
                 webAiSearchScraper.searchStreaming(command, WebAiSearchScraper.Source.BRAVE,
-                    onChunk = { paragraph -> speakQueued(paragraph) },
-                    onDone  = { aiAnswer ->
+                    onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
+                    onDone  = whileCurrent { aiAnswer ->
                         if (aiAnswer != null) {
                             // Chunks already queued to TTS — resume after they finish
                             speak(" ") { resumeWakeWord() }
                         } else {
                             Log.d(TAG, "Brave returned nothing — falling back to DuckDuckGo")
-                            generalQueryHandler.fetchAndSpeak(command) { answer ->
+                            generalQueryHandler.fetchAndSpeak(command, whileCurrent { answer ->
                                 speak(answer) { resumeWakeWord() }
-                            }
+                            })
                         }
                     }
                 )
@@ -1258,10 +1285,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             return
         }
         speak("Checking your Outlook inbox.") {}
-        outlookHandler.fetchInbox(5) { emails ->
+        outlookHandler.fetchInbox(5, whileCurrent { emails ->
             if (emails.isEmpty()) {
                 speak("I couldn't fetch your inbox. Your session may have expired. Try saying outlook again, or re-login.") { resumeWakeWord() }
-                return@fetchInbox
+                return@whileCurrent
             }
             outlookReadingList   = emails
             outlookReadingIndex  = 0
@@ -1269,7 +1296,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             val count = emails.size
             val s = if (count > 1) "s" else ""
             speak("You have $count email$s in your inbox.") { readNextOutlookEmail() }
-        }
+        })
     }
 
     private fun readNextOutlookEmail() {
@@ -1298,13 +1325,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             outlookHandler.isDeleteCommand(c) -> {
                 if (email != null) {
                     // Click into the email first, then delete
-                    outlookHandler.readFullBody(email.index) { _ ->
-                        outlookHandler.deleteCurrentEmail { ok ->
-                            outlookReadingIndex++
-                            speak(if (ok) "Deleted." else "Couldn't delete.") {
-                                outlookHandler.goBackToInbox { readNextOutlookEmail() }
-                            }
+                    val report = whileCurrent<Boolean> { ok ->
+                        outlookReadingIndex++
+                        speak(if (ok) "Deleted." else "Couldn't delete.") {
+                            outlookHandler.goBackToInbox(whileCurrentRun { readNextOutlookEmail() })
                         }
+                    }
+                    outlookHandler.readFullBody(email.index) { _ ->
+                        outlookHandler.deleteCurrentEmail(report)
                     }
                 } else {
                     outlookReadingIndex++
@@ -1322,7 +1350,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             outlookHandler.isReadBodyCommand(c) -> {
                 if (email != null) {
                     speak("Reading email.") {}
-                    outlookHandler.readFullBody(email.index) { body ->
+                    outlookHandler.readFullBody(email.index, whileCurrent { body ->
                         if (body != null) {
                             // Limit to first ~500 chars for TTS sanity
                             val trimmed = if (body.length > 500) body.take(500) + "... That's the summary." else body
@@ -1338,7 +1366,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                                 startSttOneShot()
                             }
                         }
-                    }
+                    })
                 } else {
                     speak("No email selected.") { readNextOutlookEmail() }
                 }
@@ -1369,13 +1397,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 confirmWorkflow = null
                 speak("Sending reply.") {}
                 // Click email, then reply
-                outlookHandler.readFullBody(email.index) { _ ->
-                    outlookHandler.replyToCurrentEmail(text) { ok ->
-                        outlookReadingIndex++
-                        speak(if (ok) "Reply sent." else "Couldn't send the reply.") {
-                            outlookHandler.goBackToInbox { readNextOutlookEmail() }
-                        }
+                val report = whileCurrent<Boolean> { ok ->
+                    outlookReadingIndex++
+                    speak(if (ok) "Reply sent." else "Couldn't send the reply.") {
+                        outlookHandler.goBackToInbox(whileCurrentRun { readNextOutlookEmail() })
                     }
+                }
+                outlookHandler.readFullBody(email.index) { _ ->
+                    outlookHandler.replyToCurrentEmail(text, report)
                 }
             },
             onCancel = {
@@ -1395,13 +1424,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             outlookReadingActive = false; resumeWakeWord(); return
         }
         speak("Forwarding email from ${email.sender} to $recipientName.") {}
-        outlookHandler.readFullBody(email.index) { _ ->
-            outlookHandler.forwardCurrentEmail(recipientName) { ok ->
-                outlookReadingIndex++
-                speak(if (ok) "Forwarded." else "Couldn't forward.") {
-                    outlookHandler.goBackToInbox { readNextOutlookEmail() }
-                }
+        val report = whileCurrent<Boolean> { ok ->
+            outlookReadingIndex++
+            speak(if (ok) "Forwarded." else "Couldn't forward.") {
+                outlookHandler.goBackToInbox(whileCurrentRun { readNextOutlookEmail() })
             }
+        }
+        outlookHandler.readFullBody(email.index) { _ ->
+            outlookHandler.forwardCurrentEmail(recipientName, report)
         }
     }
 

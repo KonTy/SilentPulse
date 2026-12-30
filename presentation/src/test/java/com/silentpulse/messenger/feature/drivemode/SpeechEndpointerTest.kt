@@ -63,4 +63,16 @@ class SpeechEndpointerTest {
         assertEquals(0f, SpeechEndpointer.loudness(ShortArray(0), 0), 0f)
         assertTrue(SpeechEndpointer.loudness(ShortArray(10) { Short.MIN_VALUE }, 10) == 1f)
     }
+
+    @Test
+    fun `a microphone that starts silently does not make road noise count as endless speech`() {
+        pause(2, 0f)
+        pause(20, 0.03f)
+        assertEquals(State.WAITING, endpointer.state)
+
+        val almostSilent = SpeechEndpointer()
+        almostSilent.add(0.0001f)
+        repeat(60) { almostSilent.add(0.03f) }
+        assertEquals(State.ENDED, almostSilent.state)
+    }
 }

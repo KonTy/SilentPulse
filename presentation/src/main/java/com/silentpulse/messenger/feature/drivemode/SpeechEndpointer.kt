@@ -19,11 +19,14 @@ class SpeechEndpointer {
     private var chunks = 0
     private var loud = 0
     private var quiet = 0
-    private var background = Float.MAX_VALUE
+    private val recent = ArrayDeque<Float>()
 
     fun add(loudness: Float): State {
         chunks++
-        background = minOf(background * BACKGROUND_RISE, loudness)
+        // Complete silence comes from a microphone that is still starting, not from the room
+        if (loudness > 0) recent.addLast(loudness)
+        if (recent.size > BACKGROUND_CHUNKS) recent.removeFirst()
+        val background = recent.minOrNull() ?: 0f
         val speech = loudness > maxOf(MIN_SPEECH, background * SPEECH_RATIO)
         if (speech) {
             loud++
@@ -45,8 +48,8 @@ class SpeechEndpointer {
         const val CHUNK_MS = 100
         private const val MIN_SPEECH = 0.006f
         private const val SPEECH_RATIO = 2.5f
-        /** Lets the background estimate recover from one unusually quiet moment. */
-        private const val BACKGROUND_RISE = 1.01f
+        /** The quietest of these is taken as the background, because even fast speech has gaps this often. */
+        private const val BACKGROUND_CHUNKS = 30
         private const val START_CHUNKS = 2
         private const val END_CHUNKS = 15
         private const val LEAD_CHUNKS = 3
