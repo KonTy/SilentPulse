@@ -106,6 +106,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private var voskModelReady = false
     private var speechFailure: String? = null
     private var announced = false
+    /** A button asked to listen now, before speech was ready. */
+    private var listenRequested = false
     /** Changes whenever listening for a command ends, so that late results from it are ignored. */
     private var commandToken = 0
     private var wakeWordFailures = 0
@@ -142,6 +144,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private var companionReplyTimeout: Runnable? = null
 
     companion object {
+        /** Listen for one command now, as if the wake word had been said. */
+        const val ACTION_LISTEN = "com.silentpulse.messenger.action.LISTEN"
         const val ACTION_REFRESH_ASSISTANT_NOTIFICATION = "com.silentpulse.messenger.action.REFRESH_ASSISTANT_NOTIFICATION"
         const val WAKE_WORD_DEFAULT = "bubblegum"
         /** Returns the currently configured wake word (read from prefs at call time). */
@@ -415,7 +419,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         val sp = applicationContext.getSharedPreferences(
             "${applicationContext.packageName}_preferences", Context.MODE_PRIVATE
         )
-        if (!sp.getBoolean("drive_mode_wake_word", false)) {
+        val enabled = sp.getBoolean("drive_mode_wake_word", false)
+        val listen = intent?.action == ACTION_LISTEN
+        if (!enabled && !listen) {
             Log.d(TAG, "Wake word disabled — stopping self")
             stopSelf()
             return START_NOT_STICKY
@@ -424,9 +430,13 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             Log.d(TAG, "Refreshing assistant notification")
         }
         refreshAssistantNotification()
+        if (listen) {
+            listenRequested = true
+            if (announced) listenNow()
+        }
         // START_STICKY: if the service is killed (crash, OOM), Android will
         // restart it automatically — preserving always-on wake word detection.
-        return START_STICKY
+        return if (enabled) START_STICKY else START_NOT_STICKY
     }
     /**
      * Start listening only when both TTS *and* Vosk model are ready.
@@ -441,9 +451,24 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (ttsReady && voskModelReady) {
             announced = true
             speechFailure = null
+            if (listenRequested) {
+                listenNow()
+                return
+            }
             val word = WidgetPrefs.getWakeWord(this@VoiceAssistantService)
             if (beginConversation()) speak("Voice assistant ready. Say $word to activate.") { startWakeWordDetection() }
         }
+    }
+
+    private fun listenNow() {
+        listenRequested = false
+        if (destroyed) return
+        speechFailure?.let { speak(SpeechFailure.message(it)) { resumeWakeWord() }; return }
+        if (isListening) return
+        cancelCompanionInteraction()
+        voiceInteractor.interrupt()
+        stopCommand()
+        if (beginConversation()) speak("Yes?") { startSttOneShot() }
     }
 
     override fun onInit(status: Int) {
@@ -620,6 +645,12 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         microphone.release(MicrophoneArbiter.User.ASSISTANT)
     }
     private fun resumeWakeWord() {
+        // Started for one command by a button, with the wake word switched off.
+        if (!destroyed && !WidgetPrefs.isVoiceAstEnabled(this)) {
+            stopCommand()
+            stopSelf()
+            return
+        }
         if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
         Log.d(TAG, "Resuming Vosk wake word detection")
         stopCommand()

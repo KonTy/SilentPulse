@@ -227,6 +227,15 @@
         </activity>
         <activity android:name=".feature.assistant.AssistantActivity"
             android:theme="@style/AssistantActivity.Theme" />
+        <!-- Hardware button entry point; only the system holds STATUS_BAR_SERVICE. -->
+        <activity android:name=".feature.assistant.AssistantListenActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:permission="android.permission.STATUS_BAR_SERVICE"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:turnScreenOn="true" />
         <activity android:name=".feature.assistant.NotificationReaderActivity"
             android:theme="@style/AssistantActivity.Theme" />
         <activity android:name=".feature.plus.PlusActivity" />
