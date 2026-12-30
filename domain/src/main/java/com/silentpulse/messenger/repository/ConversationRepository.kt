@@ -28,7 +28,7 @@ interface ConversationRepository {
 
     fun getConversations(archived: Boolean = false): RealmResults<Conversation>
 
-    fun getConversationsSnapshot(): List<Conversation>
+    fun getConversationsSnapshot(limit: Long): List<Conversation>
 
     /**
      * Returns the top conversations that were active in the last week

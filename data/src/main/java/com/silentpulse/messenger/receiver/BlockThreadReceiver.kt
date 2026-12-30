@@ -26,6 +26,7 @@ import com.silentpulse.messenger.interactor.MarkBlocked
 import com.silentpulse.messenger.repository.ConversationRepository
 import com.silentpulse.messenger.util.Preferences
 import dagger.android.AndroidInjection
+import timber.log.Timber
 import javax.inject.Inject
 
 class BlockThreadReceiver : BroadcastReceiver() {
@@ -40,13 +41,16 @@ class BlockThreadReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val threadId = intent.getLongExtra("threadId", 0)
-        val conversation = conversationRepo.getConversation(threadId)!!
+        val conversation = conversationRepo.getConversation(threadId) ?: return pendingResult.finish()
         val blockingManager = prefs.blockingManager.get()
 
         blockingClient
                 .block(conversation.recipients.map { it.address })
                 .andThen(markBlocked.buildObservable(MarkBlocked.Params(listOf(threadId), blockingManager, null)))
-                .subscribe { pendingResult.finish() }
+                .subscribe({ pendingResult.finish() }, { error ->
+                    Timber.w("block_thread_failed type=${error.javaClass.simpleName}")
+                    pendingResult.finish()
+                })
     }
 
 }

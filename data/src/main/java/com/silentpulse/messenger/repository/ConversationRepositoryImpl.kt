@@ -73,7 +73,7 @@ class ConversationRepositoryImpl @Inject constructor(
                 .findAllAsync()
     }
 
-    override fun getConversationsSnapshot(): List<Conversation> {
+    override fun getConversationsSnapshot(limit: Long): List<Conversation> {
         return Realm.getDefaultInstance().use { realm ->
             realm.refresh()
             realm.copyFromRealm(realm.where(Conversation::class.java)
@@ -90,6 +90,7 @@ class ConversationRepositoryImpl @Inject constructor(
                             arrayOf("pinned", "draft", "lastMessage.date"),
                             arrayOf(Sort.DESCENDING, Sort.DESCENDING, Sort.DESCENDING)
                     )
+                    .limit(limit)
                     .findAll())
         }
     }
@@ -279,9 +280,13 @@ class ConversationRepositoryImpl @Inject constructor(
         return (getThreadId(addresses) ?: tryOrNull { TelephonyCompat.getOrCreateThreadId(context, addresses.toSet()) })
                 ?.takeIf { threadId -> threadId != 0L }
                 ?.let { threadId ->
-                    getConversation(threadId)
-                            ?.let(Realm.getDefaultInstance()::copyFromRealm)
-                            ?: getConversationFromCp(threadId)
+                    Realm.getDefaultInstance().use { realm ->
+                        realm.refresh()
+                        realm.where(Conversation::class.java)
+                                .equalTo("id", threadId)
+                                .findFirst()
+                                ?.let(realm::copyFromRealm)
+                    } ?: getConversationFromCp(threadId)
                 }
     }
 

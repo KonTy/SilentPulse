@@ -315,4 +315,20 @@ class StockRowsTest {
             verify(stock).setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, 21f)
         }
     }
+
+    @Test
+    fun `rows requested while the watchlist changes do not crash`() {
+        var symbols = listOf("AAPL", "MSFT")
+        var duringRefresh = {}
+        val factory = StockRows(context, 1, 1, { StockWidgetSettings(symbols) }, { entry }, {
+            duringRefresh()
+            StockWidgetTheme.load(context, followAppTheme = false)
+        })
+        factory.onCreate()
+        symbols = listOf("TSLA")
+        duringRefresh = { assertNotNull(factory.getViewAt(1)) }
+        factory.onDataSetChanged()
+        assertEquals(1, factory.count)
+        assertNull(factory.getViewAt(1))
+    }
 }

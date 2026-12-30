@@ -3,6 +3,7 @@ package com.silentpulse.messenger.feature.stocks
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -30,11 +31,19 @@ class StockWidgetWorker(context: Context, parameters: WorkerParameters) : Worker
         val forced = settings[inputData.getInt(FORCE_ID, -1)]?.symbols.orEmpty().toSet()
         val online = StockNetwork.isOnline(context)
         cache.retain(intervals.keys)
+        var updatedAt = SystemClock.elapsedRealtime()
         StockQuoteRefresher(cache, YahooStockClient()::fetch).refresh(
             intervals, forced, online,
             isStopped = { isStopped },
             isCurrent = { symbol -> activeSettings(context).values.any { symbol in it.symbols } },
-            onChanged = { StockWidgetProvider.updateAll(context) }
+            onChanged = {
+                // Every update redraws all rows and charts, so a long watchlist must not do it for each quote
+                val now = SystemClock.elapsedRealtime()
+                if (now - updatedAt >= UPDATE_INTERVAL_MILLIS) {
+                    updatedAt = now
+                    StockWidgetProvider.updateAll(context)
+                }
+            }
         )
         val active = activeSettings(context).values.flatMap { it.symbols }.toSet()
         cache.retain(active)
@@ -53,6 +62,7 @@ class StockWidgetWorker(context: Context, parameters: WorkerParameters) : Worker
         private const val RECONNECT_WORK = "stock-widget-reconnect"
         private const val FORCE_ID = "force_widget_id"
         private const val RECONNECT = "reconnect"
+        private const val UPDATE_INTERVAL_MILLIS = 2_000L
         private val refreshLock = Any()
 
         internal fun intervalsFor(settings: Collection<StockWidgetSettings>): Map<String, Long> =

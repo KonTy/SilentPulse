@@ -36,32 +36,37 @@ internal class StockRows(
         StockWidgetTheme.load(context, it.followAppTheme, it.dark)
     }
 ) : RemoteViewsService.RemoteViewsFactory {
-    private var settings: StockWidgetSettings? = null
-    private var rows: List<StockDisplayRow> = emptyList()
-    private var quotes: Map<String, CachedStockQuote> = emptyMap()
-    private lateinit var theme: StockThemeColors
+    private class Snapshot(
+        val settings: StockWidgetSettings,
+        val rows: List<StockDisplayRow>,
+        val quotes: Map<String, CachedStockQuote>,
+        val theme: StockThemeColors
+    )
+
+    // The launcher asks for rows on other threads during a refresh, so everything is replaced at once
+    @Volatile private var snapshot: Snapshot? = null
 
     override fun onCreate() = onDataSetChanged()
 
     override fun onDataSetChanged() {
-        settings = loadSettings()
-        quotes = settings?.symbols.orEmpty().associateWith(loadQuote)
-        rows = settings?.let {
-            theme = loadTheme(it)
-            StockWidgetRows.build(it, columns)
-        }.orEmpty()
+        snapshot = loadSettings()?.let {
+            Snapshot(it, StockWidgetRows.build(it, columns), it.symbols.associateWith(loadQuote), loadTheme(it))
+        }
     }
 
-    override fun getCount() = rows.size
+    override fun getCount() = snapshot?.rows?.size ?: 0
     override fun getViewTypeCount() = 3
     override fun hasStableIds() = false
     override fun getItemId(position: Int) = position.toLong()
     override fun getLoadingView(): RemoteViews = RemoteViews(context.packageName, R.layout.stock_widget_loading)
-    override fun onDestroy() { rows = emptyList(); quotes = emptyMap() }
+    override fun onDestroy() { snapshot = null }
 
     override fun getViewAt(position: Int): RemoteViews? {
-        val setting = settings ?: return null
-        val row = rows.getOrNull(position) ?: return null
+        val data = snapshot ?: return null
+        val row = data.rows.getOrNull(position) ?: return null
+        val setting = data.settings
+        val quotes = data.quotes
+        val theme = data.theme
         val separator = row.separator || (setting.groupStyle == StockGroupStyle.LINES && position > 0)
         val content = if (row.groupName != null) {
             RemoteViews(context.packageName, R.layout.stock_widget_group_header).apply {
@@ -76,7 +81,7 @@ internal class StockRows(
                 removeAllViews(R.id.stock_cell_left)
                 removeAllViews(R.id.stock_cell_right)
                 val left = row.symbols[0]
-                addView(R.id.stock_cell_left, stockView(left, quotes.getValue(left), setting))
+                addView(R.id.stock_cell_left, stockView(left, quotes.getValue(left), setting, theme))
                 val right = row.symbols.getOrNull(1)
                 setViewVisibility(R.id.stock_cell_right, when {
                     columns != 2 -> View.GONE
@@ -85,7 +90,7 @@ internal class StockRows(
                 })
                 setViewVisibility(R.id.stock_column_gap, if (columns == 2) View.VISIBLE else View.GONE)
                 if (right != null) {
-                    addView(R.id.stock_cell_right, stockView(right, quotes.getValue(right), setting))
+                    addView(R.id.stock_cell_right, stockView(right, quotes.getValue(right), setting, theme))
                 }
             }
         }
@@ -121,7 +126,8 @@ internal class StockRows(
         putExtra(StockDetailActivity.EXTRA_SYMBOL, symbol)
     }
 
-    private fun stockView(symbol: String, entry: CachedStockQuote, setting: StockWidgetSettings): RemoteViews {
+    private fun stockView(symbol: String, entry: CachedStockQuote, setting: StockWidgetSettings,
+        theme: StockThemeColors): RemoteViews {
         val quote = entry.quote
         val views = RemoteViews(context.packageName, when {
             setting.multiline -> R.layout.stock_widget_card

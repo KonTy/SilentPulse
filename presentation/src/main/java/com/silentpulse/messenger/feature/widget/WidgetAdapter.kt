@@ -22,6 +22,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.text.SpannableStringBuilder
 import android.view.View
 import android.widget.RemoteViews
@@ -44,12 +45,14 @@ import com.silentpulse.messenger.repository.ConversationRepository
 import com.silentpulse.messenger.util.GlideApp
 import com.silentpulse.messenger.util.Preferences
 import com.silentpulse.messenger.util.tryOrNull
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 class WidgetAdapter(intent: Intent) : RemoteViewsService.RemoteViewsFactory {
 
     companion object {
         private const val MAX_CONVERSATIONS_COUNT = 25
+        private const val PHOTO_TIMEOUT_SECONDS = 2L
     }
 
     @Inject lateinit var context: Context
@@ -61,7 +64,8 @@ class WidgetAdapter(intent: Intent) : RemoteViewsService.RemoteViewsFactory {
     private val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID)
     private val smallWidget = intent.getBooleanExtra("small_widget", false)
-    private var conversations: List<Conversation> = listOf()
+    // Replaced while the launcher may still be asking for rows of the previous list, on another thread
+    @Volatile private var conversations: List<Conversation> = listOf()
     private val appWidgetManager by lazy { AppWidgetManager.getInstance(context) }
 
     private val night get() = prefs.night.get()
@@ -85,7 +89,7 @@ class WidgetAdapter(intent: Intent) : RemoteViewsService.RemoteViewsFactory {
     }
 
     override fun onDataSetChanged() {
-        conversations = conversationRepo.getConversationsSnapshot()
+        conversations = conversationRepo.getConversationsSnapshot(MAX_CONVERSATIONS_COUNT + 1L)
 
         val remoteViews = RemoteViews(context.packageName, R.layout.widget)
         appWidgetManager.partiallyUpdateAppWidget(appWidgetId, remoteViews)
@@ -104,13 +108,12 @@ class WidgetAdapter(intent: Intent) : RemoteViewsService.RemoteViewsFactory {
     override fun getViewAt(position: Int): RemoteViews {
         return when {
             position >= MAX_CONVERSATIONS_COUNT -> getOverflowView()
-            else -> getConversationView(position)
+            // An exception here would crash the whole app
+            else -> conversations.getOrNull(position)?.let(::getConversationView) ?: loadingView
         }
     }
 
-    private fun getConversationView(position: Int): RemoteViews {
-        val conversation = conversations[position]
-
+    private fun getConversationView(conversation: Conversation): RemoteViews {
         val remoteViews = RemoteViews(context.packageName, R.layout.widget_list_item)
 
         // Avatar
@@ -138,7 +141,12 @@ class WidgetAdapter(intent: Intent) : RemoteViewsService.RemoteViewsFactory {
                 .asBitmap()
                 .load(contact?.photoUri)
                 .submit(48.dpToPx(context), 48.dpToPx(context))
-        tryOrNull(false) { remoteViews.setImageViewBitmap(R.id.photo, futureGet.get()) }
+        tryOrNull(false) {
+            // Glide reuses its bitmap once the request is cleared, so the widget needs its own copy
+            val photo = futureGet.get(PHOTO_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            remoteViews.setImageViewBitmap(R.id.photo, photo.copy(Bitmap.Config.ARGB_8888, false))
+        }
+        GlideApp.with(context).clear(futureGet)
 
         // Name
         remoteViews.setTextColor(R.id.name, textPrimary)
