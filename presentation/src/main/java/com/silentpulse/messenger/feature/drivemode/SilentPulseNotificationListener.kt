@@ -268,7 +268,11 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
         Timber.d("Drive Mode: notification received; state=$listenState")
         if (!isDriveModeEnabled()) return
-        if (!isMessagingApp(sbn.packageName)) return
+        if (!ReadableNotifications.shouldRead(
+                sbn.packageName, packageName,
+                readAll = prefs().getBoolean("drive_mode_read_all_notif", false),
+                readSms = prefs().getBoolean("drive_mode_read_sms", true)
+            )) return
 
         // Skip ongoing / foreground-service notifications (e.g. VoiceAssistantService, Drive Mode itself)
         val flags = sbn.notification?.flags ?: 0
@@ -276,6 +280,9 @@ class SilentPulseNotificationListener : NotificationListenerService() {
             Timber.d("Drive Mode: skipping ongoing/foreground notification")
             return
         }
+
+        // Only repeats what the notifications of its group already say
+        if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
         // If already reading or listening, ignore the duplicate notification
         if (listenState != ListenState.IDLE) {
@@ -922,25 +929,6 @@ class SilentPulseNotificationListener : NotificationListenerService() {
             packageManager.getApplicationLabel(appInfo).toString()
         } catch (e: Exception) { packageName }
     }
-
-    private fun isMessagingApp(packageName: String) =
-        packageName == applicationContext.packageName ||
-        packageName == "com.google.android.apps.messaging" ||
-        packageName == "com.android.messaging" ||
-        packageName == "com.whatsapp" ||
-        packageName == "com.facebook.orca" ||
-        packageName == "org.telegram.messenger" ||
-        packageName == "org.thoughtcrime.securesms" ||
-        packageName == "com.snapchat.android" ||
-        packageName == "com.instagram.android" ||
-        packageName == "com.microsoft.teams" ||
-        packageName == "com.microsoft.office.outlook" ||
-        packageName == "eu.faircode.email" ||                    // FairMail
-        packageName == "com.fsck.k9" ||                           // K-9 Mail / Thunderbird
-        packageName == "com.google.android.gm" ||                 // Gmail
-        packageName == "ch.protonmail.android" ||                  // ProtonMail
-        packageName == "com.tutao.tutanota" ||                     // Tutanota
-        (BuildConfig.DEBUG && packageName == "com.android.shell") // debug builds only: adb test notifications
 
     private fun hasRecordPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
