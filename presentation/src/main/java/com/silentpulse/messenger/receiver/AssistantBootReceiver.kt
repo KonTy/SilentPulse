@@ -37,6 +37,12 @@ class AssistantBootReceiver : BroadcastReceiver() {
             return
         }
 
+        // Android 14+ refuses microphone services started at boot. Opening the app starts the assistant instead.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Log.d("AssistantBootReceiver", "Microphone service not allowed at boot — skipping auto-start")
+            return
+        }
+
         Log.d("AssistantBootReceiver", "Boot completed — starting VoiceAssistantService")
         val svcIntent = Intent(context, VoiceAssistantService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

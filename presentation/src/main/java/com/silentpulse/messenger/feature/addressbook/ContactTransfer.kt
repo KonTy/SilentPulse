@@ -7,91 +7,189 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.security.DigestInputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import kotlin.math.abs
 
-data class ImportResult(val added: Int, val skipped: Int, val failed: Int)
+data class ImportResult(val added: Int, val skipped: Int, val failed: Int, val photosMissing: Int)
+data class ExportResult(val written: Int, val photosMissing: Int)
 
 /** Copies contacts between the phone and a local vCard file. */
 class ContactTransfer(private val context: Context, private val store: AddressBookStore) {
 
-    fun export(uri: Uri): Int {
-        val expected = store.count()
-        if (expected == 0) return 0
+    fun export(uri: Uri): ExportResult {
         var written = 0
-        ContactVCardWriter(requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))).use { writer ->
+        var photosMissing = 0
+        val digest = MessageDigest.getInstance("SHA-256")
+        val output = requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
+        ContactVCardWriter(DigestOutputStream(output, digest)).use { writer ->
             store.forEachRecord { id, record ->
-                if (record.isEmpty && !record.hasPhoto) return@forEachRecord
-                writer.write(record, if (record.hasPhoto) store.photo(id)?.let { ContactPhotos.toJpeg(it) } else null)
+                val photo = if (record.hasPhoto) store.photo(id)?.let { ContactPhotos.toJpeg(it) } else null
+                if (record.hasPhoto && photo == null) photosMissing++
+                if (record.isEmpty && photo == null) return@forEachRecord
+                writer.write(record, photo)
                 written++
             }
         }
         // Do not report success for a provider that failed to persist the selected document.
-        if (count(uri) != written) throw IOException("Exported file is incomplete")
-        return written
+        if (!digest.digest().contentEquals(digestOf(uri))) throw IOException("Exported file is incomplete")
+        return ExportResult(written, photosMissing)
     }
 
-    fun count(uri: Uri): Int = open(uri).use { reader -> generateSequence { reader.next() }.count() }
+    private fun digestOf(uri: Uri): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(requireNotNull(context.contentResolver.openInputStream(uri)), digest).use { input ->
+            val buffer = ByteArray(8192)
+            while (input.read(buffer) >= 0) Unit
+        }
+        return digest.digest()
+    }
 
-    fun import(uri: Uri): ImportResult {
-        val duplicates = ContactDuplicates()
-        store.forEachRecord { _, record -> duplicates.add(record) }
-        var added = 0
-        var skipped = 0
-        var failed = 0
-        val batch = mutableListOf<ImportedContact>()
-        var photoBytes = 0
-
-        fun flush() {
-            if (batch.isEmpty()) return
-            try {
-                added += store.insert(batch).size
-            } catch (_: Exception) {
-                // The batch rolled back as a whole. Retry singly so that one bad contact does not lose the others.
-                batch.forEach { contact ->
-                    try {
-                        added += store.insert(listOf(contact)).size
-                    } catch (_: Exception) {
-                        failed++
+    /** Copies the file, so that what is imported is exactly what was counted and confirmed. */
+    fun snapshot(uri: Uri): File {
+        require(uri.scheme == "content")
+        val file = File.createTempFile("contacts", ".vcf", context.cacheDir)
+        try {
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_FILE_BYTES) throw IOException("File too large")
+                        output.write(buffer, 0, count)
                     }
                 }
             }
-            batch.clear()
-            photoBytes = 0
+            return file
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+    }
+
+    fun count(file: File): Int = open(file).use { reader -> generateSequence { reader.next() }.count() }
+
+    fun import(file: File): ImportResult {
+        val duplicates = ContactDuplicates()
+        store.forEachRecord { id, record ->
+            duplicates.add(record) { store.photo(id)?.let { ContactPhotos.toJpeg(it) }?.let(ContactPhotos::signature) }
+        }
+        var added = 0
+        var skipped = 0
+        var failed = 0
+        var photosMissing = 0
+        val batch = mutableListOf<ImportedContact>()
+        var waiting = ContactDuplicates()
+        var operations = 0
+        var bytes = 0
+
+        fun stored(contact: ImportedContact) {
+            added++
+            val signature = contact.photo?.let(ContactPhotos::signature)
+            duplicates.add(contact.record) { signature }
         }
 
-        open(uri).use { reader ->
+        fun flush() {
+            if (batch.isEmpty()) return
+            if (store.insertAll(batch)) batch.forEach(::stored)
+            // The batch rolled back as a whole. Retry singly so that one bad contact does not lose the others.
+            else batch.forEach { if (store.insertAll(listOf(it))) stored(it) else failed++ }
+            batch.clear()
+            waiting = ContactDuplicates()
+            operations = 0
+            bytes = 0
+        }
+
+        open(file).use { reader ->
             while (true) {
-                val contact = reader.next() ?: break
-                if (duplicates.contains(contact.record)) {
+                val next = reader.next() ?: break
+                val photo = next.photo?.let { ContactPhotos.toJpeg(it) }
+                if (next.photo != null && photo == null) photosMissing++
+                val contact = ImportedContact(next.record.copy(hasPhoto = photo != null), photo)
+                val signature = photo?.let(ContactPhotos::signature)
+                // Only a contact that really was stored may cause another to be skipped
+                if (waiting.contains(contact.record, signature)) flush()
+                if (duplicates.contains(contact.record, signature)) {
                     skipped++
                     continue
                 }
-                duplicates.add(contact.record)
-                val photo = contact.photo?.let { ContactPhotos.toJpeg(it) }
-                // A batch crosses processes in one transaction, which Android limits to about 1 MB.
-                if (batch.size >= MAX_BATCH || photoBytes + (photo?.size ?: 0) > MAX_BATCH_PHOTO_BYTES) flush()
-                batch += ImportedContact(contact.record, photo)
-                photoBytes += photo?.size ?: 0
+                val rows = ContactRows.fromRecord(contact.record)
+                val size = rows.sumOf { row -> 200 + row.values.sumOf { it.toString().length * 2 } } + (photo?.size ?: 0)
+                if (rows.size + 2 > MAX_OPERATIONS || size > MAX_BYTES) {
+                    failed++
+                    continue
+                }
+                // Android limits one transaction to 500 operations and about 1 MB
+                if (operations + rows.size + 2 > MAX_OPERATIONS || bytes + size > MAX_BYTES) flush()
+                batch += contact
+                waiting.add(contact.record) { signature }
+                operations += rows.size + 2
+                bytes += size
             }
         }
         flush()
-        return ImportResult(added, skipped, failed)
+        return ImportResult(added, skipped, failed, photosMissing)
     }
 
-    private fun open(uri: Uri): ContactVCardReader {
-        require(uri.scheme == "content")
-        return ContactVCardReader(requireNotNull(context.contentResolver.openInputStream(uri)))
+    private fun open(file: File): ContactVCardReader {
+        val charset = ContactVCardReader.detectCharset { file.inputStream() }
+        val input = file.inputStream()
+        return try {
+            ContactVCardReader(input, charset)
+        } catch (e: Exception) {
+            input.close()
+            throw e
+        }
     }
 
     private companion object {
-        const val MAX_BATCH = 20
-        const val MAX_BATCH_PHOTO_BYTES = 300_000
+        const val MAX_OPERATIONS = 400
+        const val MAX_BYTES = 450_000
+        const val MAX_FILE_BYTES = 1_000_000_000L
     }
 }
 
 object ContactPhotos {
     private const val MAX_SIZE = 720
     private const val MAX_BYTES = 250_000
+    private const val MAX_SOURCE_BYTES = 40_000_000
+    private const val SIGNATURE_SIZE = 12
+
+    /** Reads a chosen image, or returns null when it is unreasonably large. */
+    fun read(input: InputStream): ByteArray? {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return output.toByteArray()
+            if (output.size() + count > MAX_SOURCE_BYTES) return null
+            output.write(buffer, 0, count)
+        }
+    }
+
+    /** A tiny version of the image. The contacts provider recompresses photos, so their bytes cannot be compared. */
+    fun signature(jpeg: ByteArray): IntArray? {
+        val bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+        val small = Bitmap.createScaledBitmap(bitmap, SIGNATURE_SIZE, SIGNATURE_SIZE, true)
+        return IntArray(SIGNATURE_SIZE * SIGNATURE_SIZE).also {
+            small.getPixels(it, 0, SIGNATURE_SIZE, 0, 0, SIGNATURE_SIZE, SIGNATURE_SIZE)
+        }
+    }
+
+    fun similar(first: IntArray?, second: IntArray?): Boolean {
+        if (first == null || second == null || first.size != second.size) return false
+        val difference = first.indices.sumOf { i ->
+            listOf(16, 8, 0).sumOf { shift -> abs((first[i] shr shift and 0xFF) - (second[i] shr shift and 0xFF)) }
+        }
+        return difference <= first.size * 3 * 6
+    }
 
     /** Returns a JPEG small enough for the contacts provider, or null when [data] is not an image. */
     fun toJpeg(data: ByteArray): ByteArray? {
@@ -99,13 +197,13 @@ object ContactPhotos {
         BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
         val largest = maxOf(bounds.outWidth, bounds.outHeight)
         if (largest <= 0) return null
-        if (bounds.outMimeType == "image/jpeg" && largest <= MAX_SIZE && data.size <= MAX_BYTES) return data
-
         var sample = 1
         while (largest / (sample * 2) >= MAX_SIZE) sample *= 2
         val decoded = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply {
             inSampleSize = sample
         }) ?: return null
+        // Decoded first, because a damaged image can still have a readable size
+        if (bounds.outMimeType == "image/jpeg" && largest <= MAX_SIZE && data.size <= MAX_BYTES) return data
         val scale = minOf(1f, MAX_SIZE.toFloat() / maxOf(decoded.width, decoded.height))
         val rotation = try {
             ExifInterface(data.inputStream()).rotationDegrees

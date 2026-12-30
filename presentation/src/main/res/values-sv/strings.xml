@@ -34,7 +34,6 @@
     <string name="menu_info">Detaljer</string>
     <string name="menu_save">Spara till galleri</string>
     <string name="menu_share">Dela</string>
-    <string name="main_drawer_open_cd">Öppna navigeringspanelen</string>
     <string name="main_title_selected">%d vald</string>
     <string name="main_menu_clear">Rensa</string>
     <string name="main_menu_archive">Arkiv</string>

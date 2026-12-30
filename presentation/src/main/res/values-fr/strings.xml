@@ -34,7 +34,6 @@
     <string name="menu_info">Détails</string>
     <string name="menu_save">Enregistrer dans la galerie</string>
     <string name="menu_share">Partager</string>
-    <string name="main_drawer_open_cd">Ouvrir le tiroir de navigation</string>
     <string name="main_title_selected">%d sélectionnée</string>
     <string name="main_menu_clear">Effacer</string>
     <string name="main_menu_archive">Archiver</string>

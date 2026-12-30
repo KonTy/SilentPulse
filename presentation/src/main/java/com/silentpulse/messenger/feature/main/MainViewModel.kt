@@ -52,8 +52,7 @@ import io.reactivex.rxkotlin.plusAssign
 import io.reactivex.rxkotlin.withLatestFrom
 import io.reactivex.schedulers.Schedulers
 import io.realm.Realm
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.*
 import java.util.concurrent.TimeUnit
@@ -176,10 +175,10 @@ class MainViewModel @Inject constructor(
         // Show changelog
         if (changelogManager.didUpdate()) {
             if (Locale.getDefault().language.startsWith("en")) {
-                GlobalScope.launch(Dispatchers.Main) {
+                view.lifecycleScope.launch {
                     val changelog = changelogManager.getChangelog()
-                    changelogManager.markChangelogSeen()
                     view.showChangelog(changelog)
+                    changelogManager.markChangelogSeen()
                 }
             } else {
                 changelogManager.markChangelogSeen()

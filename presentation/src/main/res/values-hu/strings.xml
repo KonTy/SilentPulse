@@ -34,7 +34,6 @@
     <string name="menu_info">Részletek</string>
     <string name="menu_save">Mentés a galériába</string>
     <string name="menu_share">Megosztás</string>
-    <string name="main_drawer_open_cd">Navigációs kiválasztása</string>
     <string name="main_title_selected">%d kijelölve</string>
     <string name="main_menu_clear">Törlés</string>
     <string name="main_menu_archive">Archiválás</string>

@@ -30,6 +30,9 @@ import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import androidx.core.graphics.ColorUtils
+import android.view.accessibility.AccessibilityEvent
+import android.view.ViewGroup
 import android.view.ViewStub
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -64,7 +67,6 @@ import com.uber.autodispose.autoDispose
 import dagger.android.AndroidInjection
 import io.reactivex.Observable
 import io.reactivex.disposables.CompositeDisposable
-import io.reactivex.subjects.BehaviorSubject
 import io.reactivex.subjects.PublishSubject
 import io.reactivex.subjects.Subject
 import javax.inject.Inject
@@ -82,7 +84,9 @@ class MainActivity : QkThemedActivity(), MainView {
     // View references (migrated from synthetics)
     private val compose: ImageView get() = findViewById(R.id.compose)
     private val drawer: View get() = findViewById(R.id.drawer)
+    private val mainContent: ViewGroup get() = findViewById(R.id.mainContent)
     private val mainLayout: View get() = findViewById(R.id.mainLayout)
+    private val menuItems: LinearLayout get() = findViewById(R.id.menuItems)
     private val navigationBar: LinearLayout get() = findViewById(R.id.navigationBar)
     private val scrim: View get() = findViewById(R.id.scrim)
     private val empty: QkTextView get() = findViewById(R.id.empty)
@@ -109,7 +113,6 @@ class MainActivity : QkThemedActivity(), MainView {
     override val composeIntent by lazy { compose.clicks() }
     override val drawerOpenIntent: Observable<Boolean> by lazy {
         menuOpen
-                .distinctUntilChanged()
                 .doOnNext { dismissKeyboard() }
     }
     override val homeIntent: Subject<Unit> = PublishSubject.create()
@@ -126,7 +129,7 @@ class MainActivity : QkThemedActivity(), MainView {
 
     private val viewModel by lazy { ViewModelProvider(this, viewModelFactory)[MainViewModel::class.java] }
     private val menuSheet by lazy { BottomSheetBehavior.from(drawer) }
-    private val menuOpen: Subject<Boolean> = BehaviorSubject.createDefault(false)
+    private val menuOpen: Subject<Boolean> = PublishSubject.create()
     private val itemTouchHelper by lazy { ItemTouchHelper(itemTouchCallback) }
     private val progressAnimator by lazy { ObjectAnimator.ofInt(syncingProgress!!, "progress", 0, 0) }
     private val changelogDialog by lazy { ChangelogDialog(this) }
@@ -160,9 +163,10 @@ class MainActivity : QkThemedActivity(), MainView {
         menuSheet.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
             override fun onStateChanged(bottomSheet: View, newState: Int) {
                 when (newState) {
-                    BottomSheetBehavior.STATE_EXPANDED -> menuOpen.onNext(true)
+                    BottomSheetBehavior.STATE_EXPANDED -> menuItems.getChildAt(0)?.let(::focus)
+                    BottomSheetBehavior.STATE_COLLAPSED -> menuOpen.onNext(false)
                     BottomSheetBehavior.STATE_HIDDEN -> {
-                        scrim.isVisible = false
+                        showMenuScrim(false)
                         menuOpen.onNext(false)
                     }
                 }
@@ -170,7 +174,11 @@ class MainActivity : QkThemedActivity(), MainView {
 
             override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
         })
-        scrim.setOnClickListener { menuSheet.state = BottomSheetBehavior.STATE_HIDDEN }
+        scrim.setOnClickListener { menuOpen.onNext(false) }
+
+        // The view model outlives this activity, but an open menu and the highlighted rows do not
+        menuOpen.onNext(false)
+        conversationsAdapter.clearSelection()
 
         toolbar?.setNavigationOnClickListener {
             dismissKeyboard()
@@ -214,17 +222,17 @@ class MainActivity : QkThemedActivity(), MainView {
             addNavigationIcon(entry.icon, entry.title, entry.nav) { menuSubject.onNext(entry.nav) }
         }
         addNavigationIcon(R.drawable.ic_more_horiz_black_24dp, R.string.drawer_more, null) { homeIntent.onNext(Unit) }
-        tintNavigation()
 
-        val menuItems = findViewById<LinearLayout>(R.id.menuItems)
         menuItems.removeAllViews()
         layout.more.forEach { entry ->
             val row = layoutInflater.inflate(R.layout.drawer_item, menuItems, false)
             row.findViewById<ImageView>(R.id.menuIcon).setImageResource(entry.icon)
             row.findViewById<QkTextView>(R.id.menuTitle).setText(entry.title)
+            row.tag = entry.nav
             row.setOnClickListener { menuSubject.onNext(entry.nav) }
             menuItems.addView(row)
         }
+        tintNavigation()
     }
 
     private fun addNavigationIcon(icon: Int, title: Int, item: NavItem?, onClick: () -> Unit) {
@@ -239,12 +247,36 @@ class MainActivity : QkThemedActivity(), MainView {
 
     private fun tintNavigation() {
         val inactive = resolveThemeColor(android.R.attr.textColorSecondary)
+        val background = ColorUtils.setAlphaComponent(resolveThemeColor(android.R.attr.windowBackground), 255)
         val active = colors.theme().theme
-        navigationBar.children.forEach { view ->
+                .takeIf { ColorUtils.calculateContrast(ColorUtils.setAlphaComponent(it, 255), background) >= 2 }
+                ?: resolveThemeColor(android.R.attr.textColorPrimary)
+        (navigationBar.children + menuItems.children).forEach { view ->
             val selected = view.tag != null && view.tag == activeItem
             view.isSelected = selected
-            (view as ImageView).setTint(if (selected) active else inactive)
+            val icon = view as? ImageView ?: view.findViewById(R.id.menuIcon)
+            icon.setTint(if (selected) active else inactive)
         }
+    }
+
+    /** While the menu is open, nothing behind it can be reached by touch, keyboard or screen reader. */
+    private fun showMenuScrim(show: Boolean) {
+        if (scrim.isVisible == show) return
+        scrim.isVisible = show
+        mainContent.importantForAccessibility = when (show) {
+            true -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            false -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        mainContent.descendantFocusability = when (show) {
+            true -> ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            false -> ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
+        if (!show) navigationBar.children.lastOrNull()?.let(::focus)
+    }
+
+    private fun focus(view: View) {
+        view.requestFocus()
+        view.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -343,7 +375,7 @@ class MainActivity : QkThemedActivity(), MainView {
         if (menuSheet.state != BottomSheetBehavior.STATE_HIDDEN && !state.drawerOpen) {
             menuSheet.state = BottomSheetBehavior.STATE_HIDDEN
         } else if (menuSheet.state == BottomSheetBehavior.STATE_HIDDEN && state.drawerOpen) {
-            scrim.isVisible = true
+            showMenuScrim(true)
             menuSheet.state = BottomSheetBehavior.STATE_EXPANDED
         }
 
@@ -419,6 +451,7 @@ class MainActivity : QkThemedActivity(), MainView {
     }
 
     override fun requestDefaultSms() {
+        defaultSmsDialogShown = true
         navigator.showDefaultSmsDialog(this)
     }
 

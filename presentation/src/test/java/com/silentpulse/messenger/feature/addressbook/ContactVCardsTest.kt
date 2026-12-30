@@ -142,6 +142,13 @@ class ContactVCardsTest {
         assertFalse(duplicates.contains(full.copy(details = full.details + number.copy(value = "999"))))
         assertFalse(duplicates.contains(full.copy(note = "different")))
         assertFalse(duplicates.contains(full.copy(hasPhoto = true)))
+        assertFalse(duplicates.contains(full.copy(details = full.details + number.copy(type = Phone.TYPE_WORK))))
+        assertFalse(duplicates.contains(full.copy(details = full.details +
+            ContactDetail(DetailKind.EVENT, "1980-02-29", Event.TYPE_ANNIVERSARY))))
+        assertFalse(duplicates.contains(full.copy(details = full.details +
+            ContactDetail(DetailKind.WEBSITE, "https://example.org/?A=1&b=2", Website.TYPE_BLOG))))
+        duplicates.add(ContactRecord(ContactName(given = "Plain")))
+        assertFalse(duplicates.contains(ContactRecord(ContactName(given = "Plain"), starred = true)))
         assertFalse(duplicates.contains(full.copy(name = ContactName(given = "Someone"))))
     }
 
@@ -151,6 +158,91 @@ class ContactVCardsTest {
         assertEquals(Triple(null, 1, 2), ContactVCards.parseDate("--01-02"))
         assertNull(ContactVCards.parseDate("1999-13-01"))
         assertNull(ContactVCards.parseDate("spring"))
+        assertNull(ContactVCards.parseDate("2025-02-29"))
+        assertNull(ContactVCards.parseDate("2024-04-31"))
+        assertEquals(Triple(null, 2, 29), ContactVCards.parseDate("--02-29"))
+    }
+
+    @Test
+    fun `a photo is a duplicate only when it looks the same`() {
+        val image = IntArray(144) { it * 0x010101 }
+        val recompressed = IntArray(144) { it * 0x010101 + 0x020102 }
+        val duplicates = ContactDuplicates()
+        duplicates.add(full.copy(hasPhoto = true)) { image }
+        assertTrue(duplicates.contains(full.copy(hasPhoto = true), recompressed))
+        assertFalse(duplicates.contains(full.copy(hasPhoto = true), IntArray(144) { 0xFFFFFF }))
+        assertFalse(duplicates.contains(full.copy(hasPhoto = true), null))
+        assertTrue(duplicates.contains(full))
+    }
+
+    @Test
+    fun `an exported contact is recognized when imported again`() {
+        val odd = full.copy(details = listOf(
+            ContactDetail(DetailKind.PHONE, "5", 99), ContactDetail(DetailKind.PHONE, "6", Phone.TYPE_CUSTOM, "Mobile"),
+            ContactDetail(DetailKind.RELATION, "Kim", Relation.TYPE_CUSTOM), ContactDetail(DetailKind.EVENT, "spring", 99)))
+        val duplicates = ContactDuplicates()
+        duplicates.add(odd)
+        assertTrue(duplicates.contains(import(export(odd to null)).single().record))
+    }
+
+    @Test
+    fun `names, nicknames and jobs from every linked account are exported`() {
+        fun row(id: Long, type: String, vararg values: Pair<String, String>) = ContactRow(id, id, type, mapOf(*values))
+        val name = android.provider.ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+        val job = android.provider.ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE
+        val record = ContactRows.toRecord(listOf(
+            row(1, name, "data2" to "Ann"), row(2, name, "data2" to "Annie"),
+            row(3, job, "data1" to "Acme", "data4" to "Boss"), row(4, job, "data1" to "Club", "data4" to "Chair")))
+        assertEquals(listOf("Annie"), record.otherNicknames)
+        assertEquals(listOf(Job("Club", "", "Chair")), record.otherJobs)
+        val copy = import(export(record to null)).single().record
+        assertEquals("Boss", copy.jobTitle)
+        assertEquals(record.otherJobs, copy.otherJobs)
+        assertTrue("Annie" in listOf(copy.nickname) + copy.otherNicknames)
+    }
+
+    @Test
+    fun `labels and relations keep punctuation and line breaks`() {
+        val record = ContactRecord(ContactName(given = "Ann"), details = listOf(
+            ContactDetail(DetailKind.PHONE, "1", Phone.TYPE_CUSTOM, "Boat, red; \\ big"),
+            ContactDetail(DetailKind.RELATION, "Sam, Jr.\nor Max", Relation.TYPE_SPOUSE)))
+        assertEquals(record, import(export(record to null)).single().record)
+    }
+
+    @Test
+    fun `reads vCard 4 relations`() {
+        val record = import("BEGIN:VCARD", "VERSION:4.0", "FN:Ann", "RELATED;TYPE=spouse;VALUE=text:Sam", "END:VCARD")
+            .single().record
+        assertEquals(ContactDetail(DetailKind.RELATION, "Sam", Relation.TYPE_SPOUSE), record.details.single())
+    }
+
+    @Test
+    fun `old files are read in the encoding they name or the usual Windows one`() {
+        fun read(charset: String, name: String, parameter: String): String {
+            val bytes = "BEGIN:VCARD\r\nVERSION:2.1\r\nN$parameter:$name;;;;\r\nEND:VCARD\r\n".toByteArray(charset(charset))
+            val detected = ContactVCardReader.detectCharset { bytes.inputStream() }
+            return ContactVCardReader(bytes.inputStream(), detected).use { it.next()!!.record.name.family }
+        }
+        assertEquals("Müller", read("UTF-8", "Müller", ""))
+        assertEquals("Müller", read("windows-1252", "Müller", ""))
+        assertEquals("Иванов", read("windows-1251", "Иванов", ";CHARSET=windows-1251"))
+    }
+
+    @Test
+    fun `an endless contact is refused`() {
+        val endless = object : java.io.InputStream() {
+            private val head = "BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:".toByteArray()
+            private var position = 0
+            override fun read() = if (position < head.size) head[position++].toInt() else 'x'.code
+        }
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { ContactVCardReader(endless).use { it.next() } }
+    }
+
+    @Test
+    fun `hidden values stop a row from being deleted`() {
+        val type = android.provider.ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE
+        assertTrue(ContactRows.hasHiddenValues(ContactRow(1, 1, type, mapOf("data1" to "Acme", "data9" to "Room 4"))))
+        assertFalse(ContactRows.hasHiddenValues(ContactRow(1, 1, type, mapOf("data1" to "Acme", "data4" to "Boss"))))
     }
 
     @Test

@@ -26,8 +26,9 @@ object WidgetPrefs {
     /** Pref key — Voice Assistant wake-word listener ON|OFF. */
     const val KEY_VOICE_AST = "drive_mode_wake_word"
 
-    /** Pref key — Voice Assistant custom wake word (default: "computer"). */
+    /** Pref key — Voice Assistant custom wake word (default: "bubblegum"). */
     const val KEY_WAKE_WORD = "voice_ast_wake_word"
+    private const val KEY_WAKE_WORD_CHOSEN = "voice_ast_wake_word_chosen"
 
     /**
      * Broadcast action sent whenever either flag changes from *any* surface
@@ -71,8 +72,8 @@ object WidgetPrefs {
         val raw = getPrefs(ctx).getString(KEY_WAKE_WORD, "bubblegum")
             ?.trim()?.lowercase()?.ifBlank { "bubblegum" } ?: "bubblegum"
         // Migrate devices that still have the old default "computer" saved from
-        // a previous version of the app.
-        return if (raw == "computer") {
+        // a previous version of the app, but only once: it can also be chosen.
+        return if (raw == "computer" && !getPrefs(ctx).getBoolean(KEY_WAKE_WORD_CHOSEN, false)) {
             setWakeWord(ctx, "bubblegum")
             "bubblegum"
         } else {
@@ -83,6 +84,7 @@ object WidgetPrefs {
     fun setWakeWord(ctx: Context, word: String) {
         getPrefs(ctx).edit()
             .putString(KEY_WAKE_WORD, word.trim().lowercase().ifBlank { "bubblegum" })
+            .putBoolean(KEY_WAKE_WORD_CHOSEN, true)
             .apply()
     }
 

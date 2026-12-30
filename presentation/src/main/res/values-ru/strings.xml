@@ -34,7 +34,6 @@
     <string name="menu_info">Подробности</string>
     <string name="menu_save">Сохранить в галерее</string>
     <string name="menu_share">Поделиться</string>
-    <string name="main_drawer_open_cd">Открыть боковое меню</string>
     <string name="main_title_selected">%d выбрано</string>
     <string name="main_menu_clear">Очистить</string>
     <string name="main_menu_archive">Архивировать</string>

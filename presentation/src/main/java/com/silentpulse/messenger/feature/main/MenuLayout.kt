@@ -39,6 +39,15 @@ data class MenuLayout(val bar: List<MenuEntry>, val more: List<MenuEntry>) {
             return of(bar, more)
         }
 
+        /** Stricter than [decode], for data from outside. Unknown names are allowed: a newer app may have more entries. */
+        fun isValid(saved: String): Boolean {
+            if (saved.isEmpty()) return true
+            val parts = saved.split('|').map { part -> part.split(',').filterNot { part.isEmpty() } }
+            val names = parts.flatten()
+            return parts.size == 2 && parts[0].size <= MAX_BAR && names.size <= 50 &&
+                names.distinct().size == names.size && names.all { it.matches(Regex("[A-Z_]{1,40}")) }
+        }
+
         fun of(bar: List<MenuEntry>, more: List<MenuEntry>): MenuLayout {
             val shown = bar.distinct().take(MAX_BAR)
             return MenuLayout(shown, (bar + more + MenuEntry.entries).distinct() - shown.toSet())

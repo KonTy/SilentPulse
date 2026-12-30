@@ -34,7 +34,6 @@
     <string name="menu_info">Lisätiedot</string>
     <string name="menu_save">Tallenna galleriaan</string>
     <string name="menu_share">Jaa</string>
-    <string name="main_drawer_open_cd">Avaa navigointilaatikko</string>
     <string name="main_title_selected">%d valittu</string>
     <string name="main_menu_clear">Tyhjennä</string>
     <string name="main_menu_archive">Arkistoi</string>

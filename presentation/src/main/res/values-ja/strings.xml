@@ -34,7 +34,6 @@
     <string name="menu_info">詳細</string>
     <string name="menu_save">ギャラリーに保存</string>
     <string name="menu_share">共有</string>
-    <string name="main_drawer_open_cd">ナビゲーション引き出しを開く</string>
     <string name="main_title_selected">%d 選択された</string>
     <string name="main_menu_clear">消去しました</string>
     <string name="main_menu_archive">アーカイブ</string>

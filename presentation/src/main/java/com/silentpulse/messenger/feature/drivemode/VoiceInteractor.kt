@@ -45,6 +45,13 @@ class VoiceInteractor internal constructor(
         onReady: (() -> Unit)? = null
     ) : this(context, onFailure, onReady, null)
 
+    companion object {
+        private val speakers = java.util.concurrent.CopyOnWriteArraySet<VoiceInteractor>()
+
+        /** True while any part of the app is talking, so that the wake word listener can ignore it. */
+        val isAnySpeaking: Boolean get() = speakers.isNotEmpty()
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     internal val ttsEngine: TtsEngine = appComponent.ttsEngineFactory().createEngine(
@@ -65,6 +72,10 @@ class VoiceInteractor internal constructor(
     private data class Utterance(val text: String, val onDone: () -> Unit)
     private val pending = java.util.ArrayDeque<Utterance>()
     private var speaking = false
+        set(value) {
+            field = value
+            if (value) speakers += this else speakers -= this
+        }
 
     private fun reportFailure(code: String) {
         generation++
@@ -143,6 +154,7 @@ class VoiceInteractor internal constructor(
         generation++
         closed = true
         pending.clear()
+        speaking = false
         ttsEngine.shutdown()
     }
 

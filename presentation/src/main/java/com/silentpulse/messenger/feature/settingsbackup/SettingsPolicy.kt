@@ -1,5 +1,7 @@
 package com.silentpulse.messenger.feature.settingsbackup
 
+import com.silentpulse.messenger.feature.main.MenuLayout
+
 /** Explicit allowlist, not a dump of app preferences. New settings need an intentional privacy review. */
 object SettingsPolicy {
     const val APP = "app"
@@ -32,7 +34,7 @@ object SettingsPolicy {
             put("notification_previews", integer(0..2))
             put("sendDelay", integer(0..3))
             put("signature", text(4096))
-            put("menu_layout", { it is String && it.length <= 500 && it.matches(Regex("[A-Z_,|]*")) })
+            put("menu_layout", { it is String && MenuLayout.isValid(it) })
             put("mmsSize", integers(-1, 0, 100, 200, 300, 600, 1000, 2000))
             put("drive_mode_tts_engine", choice("android", "kokoro"))
             put("drivemode_stt_engine", choice("android", "vosk", "whisper"))

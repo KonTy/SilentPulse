@@ -31,6 +31,8 @@ import com.silentpulse.messenger.feature.compose.ComposeActivity
 import com.silentpulse.messenger.interactor.SyncContacts
 import dagger.android.AndroidInjection
 import kotlinx.coroutines.Dispatchers
+import timber.log.Timber
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -101,11 +103,16 @@ class ContactDetailActivity : QkThemedActivity() {
 
         val list = findViewById<LinearLayout>(R.id.details)
         list.removeAllViews()
-        record.details.forEach { detail ->
+        record.shownDetails.forEach { detail ->
             addRow(list, detail.value, ContactLabels.of(resources, detail)) { open(detail) }
         }
         record.ims.forEach { addRow(list, it.handle, it.protocol) }
-        if (record.nickname.isNotBlank()) addRow(list, record.nickname, getString(R.string.contact_nickname))
+        (listOf(record.nickname) + record.otherNicknames).filter { it.isNotBlank() }
+            .forEach { addRow(list, it, getString(R.string.contact_nickname)) }
+        record.otherJobs.forEach { job ->
+            addRow(list, listOf(job.title, job.department, job.company).filter { it.isNotBlank() }.joinToString(" · "),
+                getString(R.string.contact_company))
+        }
         if (record.note.isNotBlank()) addRow(list, record.note, getString(R.string.contact_note))
     }
 
@@ -115,7 +122,7 @@ class ContactDetailActivity : QkThemedActivity() {
         row.findViewById<TextView>(R.id.label).text = label
         if (onClick != null) row.setOnClickListener { onClick() }
         row.setOnLongClickListener {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, value))
+            ContextCompat.getSystemService(this, ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, value))
             toast(R.string.contact_copied)
             true
         }
@@ -123,7 +130,7 @@ class ContactDetailActivity : QkThemedActivity() {
     }
 
     private fun action(view: Int, kind: DetailKind, run: (String) -> Unit) {
-        val options = contact?.record?.details.orEmpty().filter { it.kind == kind }
+        val options = contact?.record?.shownDetails.orEmpty().filter { it.kind == kind }
         findViewById<View>(view).apply {
             isEnabled = options.isNotEmpty()
             alpha = if (isEnabled) 1f else 0.38f
@@ -181,7 +188,7 @@ class ContactDetailActivity : QkThemedActivity() {
         val summary = contact?.summary ?: return super.onOptionsItemSelected(item)
         when (item.itemId) {
             R.id.star -> lifecycleScope.launch {
-                withContext(Dispatchers.IO) { store.setStarred(summary.id, !summary.starred) }
+                if (!attempt { store.setStarred(summary.id, !summary.starred) }) toast(R.string.contact_save_failed)
                 load()
             }
             R.id.edit -> startActivity(Intent(this, ContactEditActivity::class.java).setAction(Intent.ACTION_EDIT)
@@ -203,9 +210,22 @@ class ContactDetailActivity : QkThemedActivity() {
     }
 
     private fun delete(summary: ContactSummary) = lifecycleScope.launch {
-        withContext(Dispatchers.IO) { store.delete(summary) }
+        if (!attempt { store.delete(summary) }) {
+            toast(R.string.contact_delete_failed)
+            load()
+            return@launch
+        }
         syncContacts.execute(Unit)
         finish()
+    }
+
+    private suspend fun attempt(change: () -> Boolean): Boolean = withContext(Dispatchers.IO) {
+        try {
+            change()
+        } catch (e: Exception) {
+            Timber.w("Changing a contact failed: ${e.javaClass.simpleName}")
+            false
+        }
     }
 
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

@@ -492,11 +492,13 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
         }
         MaterialAlertDialogBuilder(ctx)
             .setTitle("Change trigger word")
-            .setMessage("Type a single word. Vosk will only recognise words in its vocabulary — common English words work best.")
+            .setMessage("Choose a longer English word that rarely comes up in conversation. Invented words and names may not be recognised.")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                val word = input.text.toString().trim().lowercase()
-                if (word.isNotEmpty()) {
+                val word = WakeWordMatcher.normalize(input.text.toString())
+                if (!WakeWordMatcher.isUsable(word)) {
+                    Toast.makeText(context, "Use a word of at least 3 letters, without digits or symbols", Toast.LENGTH_LONG).show()
+                } else {
                     WidgetPrefs.setWakeWord(context, word)
                     currentKeywordSummary.text = "Current word: $word"
 

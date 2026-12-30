@@ -34,7 +34,6 @@
     <string name="menu_info">รายละเอียด</string>
     <string name="menu_save">บันทึกรูปภาพ</string>
     <string name="menu_share">Share</string>
-    <string name="main_drawer_open_cd">เปิดเมนูลัด</string>
     <string name="main_title_selected">%d ถูกเลือก</string>
     <string name="main_menu_clear">ลบออก</string>
     <string name="main_menu_archive">จัดเก็บ</string>

@@ -1,9 +1,12 @@
 package com.silentpulse.messenger.feature.addressbook
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract.CommonDataKinds.Email
@@ -21,15 +24,20 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.base.QkThemedActivity
 import com.silentpulse.messenger.interactor.SyncContacts
@@ -39,6 +47,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.io.File
 import javax.inject.Inject
 
 /** Keeps unsaved edits while the activity is recreated, for example by rotation. */
@@ -49,6 +58,37 @@ class ContactDraft : ViewModel() {
     var photo: PhotoChange = PhotoChange.Keep
     var storedPhoto: ByteArray? = null
     var saving = false
+    /** Set once saving ends. It lives here because the screen may be recreated while saving. */
+    val outcome = MutableLiveData<SaveOutcome?>()
+
+    fun save(store: AddressBookStore, edited: ContactRecord) {
+        saving = true
+        this.edited = edited
+        viewModelScope.launch {
+            val result = withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    val stored = stored
+                    SaveOutcome.Saved(
+                        if (stored != null) store.save(stored, edited, photo)
+                        else store.insert(ImportedContact(edited, (photo as? PhotoChange.Replace)?.jpeg))
+                    )
+                } catch (_: ContactChangedException) {
+                    SaveOutcome.Changed
+                } catch (e: Exception) {
+                    Timber.w("Saving a contact failed: ${e.javaClass.simpleName}")
+                    SaveOutcome.Failed
+                }
+            }
+            saving = false
+            outcome.value = result
+        }
+    }
+}
+
+sealed class SaveOutcome {
+    class Saved(val uri: Uri?) : SaveOutcome()
+    object Changed : SaveOutcome()
+    object Failed : SaveOutcome()
 }
 
 class ContactEditActivity : QkThemedActivity() {
@@ -61,13 +101,22 @@ class ContactEditActivity : QkThemedActivity() {
     private val fields = mutableListOf<DetailField>()
     private val sections = mutableMapOf<DetailKind, LinearLayout>()
 
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.all { it }) load(intent.action == Intent.ACTION_EDIT) else {
+            toast(R.string.address_book_permission)
+            finish()
+        }
+    }
+
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
             val jpeg = withContext(Dispatchers.IO) {
                 try {
-                    contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let(ContactPhotos::toJpeg)
+                    contentResolver.openInputStream(uri)?.use(ContactPhotos::read)?.let(ContactPhotos::toJpeg)
                 } catch (_: Exception) {
+                    null
+                } catch (_: OutOfMemoryError) {
                     null
                 }
             }
@@ -88,11 +137,16 @@ class ContactEditActivity : QkThemedActivity() {
         onBackPressedDispatcher.addCallback(this) { confirmDiscard() }
         findViewById<Button>(R.id.changePhoto).setOnClickListener { changePhoto() }
 
+        draft.outcome.observe(this, ::finishSaving)
         val edited = draft.edited
-        if (edited != null) show(edited) else load(editing)
+        val needed = arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)
+        if (edited != null) show(edited)
+        else if (needed.any { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }) {
+            if (savedInstanceState == null) permissions.launch(needed)
+        } else load(editing, savedInstanceState?.getBundle(DRAFT))
     }
 
-    private fun load(editing: Boolean) = lifecycleScope.launch {
+    private fun load(editing: Boolean, saved: Bundle? = null) = lifecycleScope.launch {
         try {
             if (editing) {
                 val (stored, photo) = withContext(Dispatchers.IO) {
@@ -114,10 +168,35 @@ class ContactEditActivity : QkThemedActivity() {
         }
         val original = draft.stored?.let { store.editable(it) } ?: ContactRecord()
         draft.original = original
-        val edited = withExtras(original)
+        val edited = saved?.let { restore(it) } ?: try {
+            withExtras(original)
+        } catch (e: RuntimeException) {
+            // Another app can send malformed details
+            Timber.w("Ignoring unreadable contact details: ${e.javaClass.simpleName}")
+            original
+        }
         draft.edited = edited
         show(edited)
     }
+
+    /** Recovers edits after Android closed the app in the background, unless the contact has changed since. */
+    private suspend fun restore(saved: Bundle): ContactRecord? {
+        @Suppress("DEPRECATION")
+        val edited = saved.getSerializable(DRAFT_RECORD) as? ContactRecord ?: return null
+        if (saved.getString(DRAFT_VERSIONS) != draft.stored?.versions.toString()) {
+            toast(R.string.contact_changed_reloaded)
+            return null
+        }
+        draft.photo = when (saved.getString(DRAFT_PHOTO)) {
+            "remove" -> PhotoChange.Remove
+            "replace" -> withContext(Dispatchers.IO) { runCatching { photoFile.readBytes() }.getOrNull() }
+                ?.let { PhotoChange.Replace(it) } ?: PhotoChange.Keep
+            else -> PhotoChange.Keep
+        }
+        return edited
+    }
+
+    private val photoFile by lazy { File(cacheDir, "contact-draft-photo.jpg") }
 
     /** Applies the details another app asked to add. Nothing is stored until the user saves. */
     private fun withExtras(record: ContactRecord): ContactRecord {
@@ -143,7 +222,7 @@ class ContactEditActivity : QkThemedActivity() {
         added += ContactDetail(DetailKind.ADDRESS, text(Insert.POSTAL),
             type(Insert.POSTAL_TYPE, StructuredPostal.TYPE_HOME))
         @Suppress("DEPRECATION")
-        intent.getParcelableArrayListExtra<ContentValues>(Insert.DATA)?.forEach { values ->
+        (intent.extras?.get(Insert.DATA) as? List<*>)?.filterIsInstance<ContentValues>()?.forEach { values ->
             val row = ContactRow(0, 0, values.getAsString(Data.MIMETYPE).orEmpty(),
                 ContactRows.COLUMNS.associateWith { values.getAsString(it) })
             ContactRows.toDetail(row)?.let { added += it.copy(dataId = null) }
@@ -169,8 +248,16 @@ class ContactEditActivity : QkThemedActivity() {
 
     private fun show(record: ContactRecord) {
         findViewById<View>(R.id.content).visibility = View.VISIBLE
-        findViewById<View>(R.id.readOnly).isVisible =
-            draft.stored.let { it != null && it.primaryRawContactId == null }
+        findViewById<TextView>(R.id.readOnly).apply {
+            val stored = draft.stored
+            text = when {
+                stored == null -> null
+                stored.primaryRawContactId == null -> getString(R.string.contact_read_only)
+                stored.primaryAccount != null -> getString(R.string.contact_synced, stored.primaryAccount)
+                else -> null
+            }
+            isVisible = !text.isNullOrEmpty()
+        }
         setText(R.id.given, record.name.given)
         setText(R.id.middle, record.name.middle)
         setText(R.id.family, record.name.family)
@@ -196,7 +283,9 @@ class ContactEditActivity : QkThemedActivity() {
                     DetailKind.EVENT -> R.string.contact_add_date
                     DetailKind.RELATION -> R.string.contact_add_relation
                 })
-                setOnClickListener { addField(ContactDetail(kind, "")).requestFocus() }
+                setOnClickListener {
+                    addField(ContactDetail(kind, "")).apply { if (kind == DetailKind.ADDRESS) performClick() else requestFocus() }
+                }
             }, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         record.details.forEach(::addField)
@@ -228,13 +317,26 @@ class ContactEditActivity : QkThemedActivity() {
             DetailKind.EVENT -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
             DetailKind.RELATION -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME
         }
+        if (detail.kind == DetailKind.ADDRESS) {
+            // Edited in separate parts, because one line of text would lose which part is the city or postcode
+            input.isFocusable = false
+            input.setOnClickListener { editAddress(field) }
+        }
         input.setText(detail.value)
+        input.tag = input.text.toString()
+        val remove = row.findViewById<View>(R.id.remove)
+        fun describeRemove() {
+            remove.contentDescription = getString(R.string.contact_remove_field,
+                "${ContactLabels.of(resources, field.detail)} ${input.text}".trim())
+        }
+        describeRemove()
+        input.doAfterTextChanged { describeRemove() }
         row.findViewById<Button>(R.id.type).apply {
             text = ContactLabels.of(resources, detail)
             isEnabled = detail.kind != DetailKind.WEBSITE
             setOnClickListener { chooseType(field, this) }
         }
-        row.findViewById<View>(R.id.remove).setOnClickListener {
+        remove.setOnClickListener {
             fields -= field
             section.removeView(row)
         }
@@ -274,9 +376,47 @@ class ContactEditActivity : QkThemedActivity() {
         }.show()
     }
 
+    private fun editAddress(field: DetailField) {
+        val parts = field.detail.postal ?: PostalParts(street = field.detail.value)
+        val inputs = listOf(
+            R.string.contact_street to parts.street, R.string.contact_po_box to parts.poBox,
+            R.string.contact_neighborhood to parts.neighborhood, R.string.contact_city to parts.city,
+            R.string.contact_region to parts.region, R.string.contact_postcode to parts.postcode,
+            R.string.contact_country to parts.country
+        ).map { (hint, value) ->
+            EditText(this).apply {
+                setHint(hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS or
+                    InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                    if (hint == R.string.contact_street) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+                setText(value)
+            }
+        }
+        val padding = resources.getDimensionPixelSize(androidx.appcompat.R.dimen.abc_dialog_padding_material)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, 0, padding, 0)
+            inputs.forEach(::addView)
+        }
+        AlertDialog.Builder(this).setTitle(R.string.contact_address).setView(ScrollView(this).apply { addView(form) })
+            .setNegativeButton(R.string.button_cancel, null)
+            .setPositiveButton(R.string.button_set) { _, _ ->
+                val (street, poBox, neighborhood, city, region) = inputs.map { it.text.toString().trim() }
+                val edited = PostalParts(street, poBox, neighborhood, city, region,
+                    inputs[5].text.toString().trim(), inputs[6].text.toString().trim())
+                if (edited != parts) {
+                    field.detail = field.detail.copy(value = edited.formatted, postal = edited)
+                    field.input.setText(edited.formatted)
+                    field.input.tag = field.input.text.toString()
+                }
+            }.show()
+    }
+
     private fun changePhoto() {
         val hasPhoto = draft.photo is PhotoChange.Replace || draft.photo is PhotoChange.Keep && draft.storedPhoto != null
-        val options = listOfNotNull(R.string.contact_photo_choose, R.string.contact_photo_remove.takeIf { hasPhoto })
+        val options = listOfNotNull(R.string.contact_photo_choose, R.string.contact_photo_remove.takeIf {
+            hasPhoto && (draft.photo is PhotoChange.Replace || draft.stored?.photoRow != null)
+        })
         AlertDialog.Builder(this).setItems(options.map(::getString).toTypedArray()) { _, item ->
             if (item == 0) {
                 try {
@@ -285,7 +425,8 @@ class ContactEditActivity : QkThemedActivity() {
                     toast(R.string.address_book_no_picker)
                 }
             } else {
-                draft.photo = PhotoChange.Remove
+                // Removing a photo that was only just chosen brings back the stored one
+                draft.photo = if (draft.photo is PhotoChange.Replace) PhotoChange.Keep else PhotoChange.Remove
                 showPhoto()
             }
         }.show()
@@ -299,7 +440,9 @@ class ContactEditActivity : QkThemedActivity() {
         }
         findViewById<ImageView>(R.id.photo).apply {
             clipToOutline = true
-            setImageBitmap(photo?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
+            setImageBitmap(photo?.let {
+                BitmapFactory.decodeByteArray(it, 0, it.size, BitmapFactory.Options().apply { inSampleSize = 2 })
+            })
         }
     }
 
@@ -307,16 +450,14 @@ class ContactEditActivity : QkThemedActivity() {
         val previous = draft.edited ?: return null
         if (fields.isEmpty() && sections.isEmpty()) return previous
         return previous.copy(
-            name = previous.name.copy(given = text(R.id.given), middle = text(R.id.middle), family = text(R.id.family)),
-            nickname = text(R.id.nickname),
-            company = text(R.id.company),
-            jobTitle = text(R.id.jobTitle),
-            note = text(R.id.note),
-            details = fields.map { field ->
-                val value = field.input.text.toString().trim()
-                // Edited addresses are stored as entered; untouched ones keep their separate parts.
-                if (value == field.detail.value.trim()) field.detail else field.detail.copy(value = value, postal = null)
-            }.filter { it.value.isNotEmpty() }
+            name = previous.name.copy(given = text(R.id.given, previous.name.given),
+                middle = text(R.id.middle, previous.name.middle), family = text(R.id.family, previous.name.family)),
+            nickname = text(R.id.nickname, previous.nickname),
+            company = text(R.id.company, previous.company),
+            jobTitle = text(R.id.jobTitle, previous.jobTitle),
+            note = text(R.id.note, previous.note),
+            details = fields.map { field -> field.detail.copy(value = text(field.input, field.detail.value)) }
+                .filter { it.value.isNotEmpty() }
         )
     }
 
@@ -330,34 +471,32 @@ class ContactEditActivity : QkThemedActivity() {
         }
         if (invalidDate) return toast(R.string.contact_date_invalid)
 
-        draft.edited = edited
-        draft.saving = true
-        lifecycleScope.launch {
-            val uri = withContext(NonCancellable + Dispatchers.IO) {
-                try {
-                    val stored = draft.stored
-                    if (stored != null) {
-                        store.save(stored, edited, draft.photo)
-                        intent.data
-                    } else {
-                        val photo = (draft.photo as? PhotoChange.Replace)?.jpeg
-                        store.lookupUri(store.insert(listOf(ImportedContact(edited, photo))).single())
-                    }
-                } catch (e: Exception) {
-                    Timber.w("Saving a contact failed: ${e.javaClass.simpleName}")
-                    null
-                }
-            }
-            draft.saving = false
-            if (uri == null) toast(R.string.contact_save_failed) else {
+        draft.save(store, edited)
+    }
+
+    private fun finishSaving(outcome: SaveOutcome?) {
+        if (outcome == null) return
+        draft.outcome.value = null
+        when (outcome) {
+            is SaveOutcome.Saved -> {
                 syncContacts.execute(Unit)
-                setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                setResult(RESULT_OK, Intent().setData(outcome.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 finish()
             }
+            SaveOutcome.Failed -> toast(R.string.contact_save_failed)
+            SaveOutcome.Changed -> AlertDialog.Builder(this)
+                .setMessage(R.string.contact_changed)
+                .setNegativeButton(R.string.contact_keep_editing, null)
+                .setPositiveButton(R.string.contact_reload) { _, _ ->
+                    draft.photo = PhotoChange.Keep
+                    load(editing = true)
+                }
+                .show()
         }
     }
 
     private fun confirmDiscard() {
+        if (draft.saving) return
         val changed = draft.original != null && (collect() != draft.original || draft.photo !is PhotoChange.Keep)
         if (!changed) return finish()
         AlertDialog.Builder(this)
@@ -370,6 +509,19 @@ class ContactEditActivity : QkThemedActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         collect()?.let { draft.edited = it }
         super.onSaveInstanceState(outState)
+        val edited = draft.edited ?: return
+        // Android limits the size of saved state, so an exceptionally long draft survives rotation only
+        if (edited.note.length + edited.details.sumOf { it.value.length } > MAX_SAVED_DRAFT_CHARS) return
+        val photo = when (val change = draft.photo) {
+            is PhotoChange.Replace -> "replace".takeIf { runCatching { photoFile.writeBytes(change.jpeg) }.isSuccess }
+            PhotoChange.Remove -> "remove"
+            PhotoChange.Keep -> null
+        }
+        outState.putBundle(DRAFT, Bundle().apply {
+            putSerializable(DRAFT_RECORD, edited)
+            putString(DRAFT_VERSIONS, draft.stored?.versions.toString())
+            putString(DRAFT_PHOTO, photo)
+        })
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
@@ -383,11 +535,25 @@ class ContactEditActivity : QkThemedActivity() {
         return true
     }
 
-    private fun setText(id: Int, value: String) = findViewById<EditText>(id).setText(value)
-    private fun text(id: Int) = findViewById<EditText>(id).text.toString().trim()
+    private fun setText(id: Int, value: String) = findViewById<EditText>(id).run {
+        setText(value)
+        tag = text.toString()
+    }
+
+    private fun text(id: Int, previous: String) = text(findViewById(id), previous)
+
+    /** Keeps [previous] exactly when the user did not touch it, even if the field cannot show all of it. */
+    private fun text(input: EditText, previous: String) =
+        input.text.toString().let { if (it == input.tag) previous else it.trim() }
+
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
         const val CUSTOM = 0
+        const val DRAFT = "draft"
+        const val DRAFT_RECORD = "record"
+        const val DRAFT_VERSIONS = "versions"
+        const val DRAFT_PHOTO = "photo"
+        const val MAX_SAVED_DRAFT_CHARS = 50_000
     }
 }

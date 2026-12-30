@@ -34,7 +34,6 @@
     <string name="menu_info">자세히</string>
     <string name="menu_save">갤러리에 저장하기</string>
     <string name="menu_share">공유</string>
-    <string name="main_drawer_open_cd">메뉴 열기</string>
     <string name="main_title_selected">%d 개가 선택됨</string>
     <string name="main_menu_clear">삭제하기</string>
     <string name="main_menu_archive">보관하기</string>

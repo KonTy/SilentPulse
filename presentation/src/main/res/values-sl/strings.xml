@@ -34,7 +34,6 @@
     <string name="menu_info">Podrobnosti</string>
     <string name="menu_save">Shrani v galerijo</string>
     <string name="menu_share">Deli</string>
-    <string name="main_drawer_open_cd">Odpri nacigacijski meni</string>
     <string name="main_title_selected">%d izbranih</string>
     <string name="main_menu_clear">Počisti</string>
     <string name="main_menu_archive">Arhiv</string>

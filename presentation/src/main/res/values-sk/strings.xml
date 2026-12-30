@@ -34,7 +34,6 @@
     <string name="menu_info">Podrobnosti</string>
     <string name="menu_save">Uložiť do galérie</string>
     <string name="menu_share">Zdielať</string>
-    <string name="main_drawer_open_cd">Otvoriť navigačné menu</string>
     <string name="main_title_selected">%d vybraných</string>
     <string name="main_menu_clear">Vymazať</string>
     <string name="main_menu_archive">Archivovať</string>

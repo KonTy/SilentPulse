@@ -60,7 +60,6 @@
     <string name="menu_share">Share</string>
 
     <string name="main_menu_close_cd">Close menu</string>
-    <string name="main_drawer_open_cd">Open navigation drawer</string>
     <string name="main_title_selected">%d selected</string>
     <string name="main_menu_clear">Clear</string>
     <string name="main_menu_archive">Archive</string>
@@ -100,7 +99,10 @@
     <string name="menu_settings_more">In the ⋯ menu</string>
     <string name="menu_settings_add">Add %s to the bottom bar</string>
     <string name="menu_settings_remove">Remove %s from the bottom bar</string>
-    <string name="menu_settings_drag">Drag to reorder</string>
+    <string name="menu_settings_drag">Reorder %s</string>
+    <string name="menu_settings_move_up">Move up</string>
+    <string name="menu_settings_move_down">Move down</string>
+    <string name="menu_settings_moved">%1$s moved to position %2$d of %3$d</string>
     <string name="menu_settings_full">The bottom bar holds %d icons. Remove one first.</string>
     <string name="menu_settings_reset">Reset to default</string>
     <string name="address_book_title">Contacts</string>
@@ -110,7 +112,7 @@
     <string name="address_book_permission">SilentPulse needs permission to view and edit your contacts</string>
     <string name="address_book_import">Import contacts</string>
     <string name="address_book_export">Export contacts</string>
-    <string name="address_book_export_confirm">This saves all your contacts, including photos, to a vCard (.vcf) file that other contacts apps can open. The file is not encrypted, so keep it somewhere private.</string>
+    <string name="address_book_export_confirm">This saves your contacts and their photos to a vCard (.vcf) file that other contacts apps can open. Groups, ringtones, phonetic names and details that only one app understands are not included. The file is not encrypted, so keep it somewhere private.</string>
     <string name="address_book_import_confirm">Contacts found: %d\n\nThey will be stored on this device only. Contacts you already have are skipped.</string>
     <string name="address_book_import_empty">No contacts were found in that file. Choose a vCard (.vcf) file.</string>
     <string name="address_book_import_failed">The contacts could not be imported. Any already added are kept, and importing the file again skips them.</string>
@@ -122,6 +124,7 @@
     </plurals>
     <string name="address_book_export_empty">There are no contacts to export. The new file is empty.</string>
     <string name="address_book_export_failed">The export did not finish. Do not rely on that file as a backup.</string>
+    <string name="address_book_photos_missing">Photos that could not be read and were left out: %d</string>
     <string name="address_book_no_picker">No file picker is available on this device</string>
     <string name="contact_new">New contact</string>
     <string name="contact_create_or_edit">Add to contact</string>
@@ -158,7 +161,7 @@
     <string name="contact_add_date">Add birthday or date</string>
     <string name="contact_add_relation">Add related person</string>
     <string name="contact_custom_label">Custom…</string>
-    <string name="contact_remove_field">Remove field</string>
+    <string name="contact_remove_field">Remove %s</string>
     <string name="contact_photo">Contact photo</string>
     <string name="contact_photo_change">Change photo</string>
     <string name="contact_photo_choose">Choose photo</string>
@@ -168,6 +171,19 @@
     <string name="contact_empty">Enter a name, phone number or other detail first</string>
     <string name="contact_date_invalid">Enter dates as YYYY-MM-DD, or --MM-DD without a year</string>
     <string name="contact_save_failed">The contact could not be saved</string>
+    <string name="contact_synced">This contact syncs with %s, and so will your changes.</string>
+    <string name="contact_delete_failed">The contact could not be deleted</string>
+    <string name="contact_changed">This contact was changed somewhere else while you were editing, so nothing was saved. Reload it to see the latest version. Your edits here will be lost.</string>
+    <string name="contact_changed_reloaded">This contact has changed since you were editing it, so the latest version was loaded</string>
+    <string name="contact_reload">Reload</string>
+    <string name="contact_keep_editing">Keep editing</string>
+    <string name="contact_street">Street</string>
+    <string name="contact_po_box">PO box</string>
+    <string name="contact_neighborhood">Neighborhood</string>
+    <string name="contact_city">City</string>
+    <string name="contact_region">State or region</string>
+    <string name="contact_postcode">Postcode</string>
+    <string name="contact_country">Country</string>
     <string name="contact_discard">Discard your changes?</string>
     <string name="contact_discard_confirm">Discard</string>
     <string name="drawer_settings">Settings</string>

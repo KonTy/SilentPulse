@@ -30,6 +30,7 @@ class VoskSttEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var model: Model? = null
     private var speechService: SpeechService? = null
+    private var recognizer: Recognizer? = null
     @Volatile private var listening = false
 
     override fun startListening(onResult: (String) -> Unit, onError: (String) -> Unit) {
@@ -65,6 +66,7 @@ class VoskSttEngine(
             stopListeningInternal()
 
             val recognizer = Recognizer(model, 16000.0f)
+            this.recognizer = recognizer
             val service = SpeechService(recognizer, 16000.0f)
             speechService = service
             listening = true
@@ -127,12 +129,12 @@ class VoskSttEngine(
                     Timber.d("VoskSTT: timeout")
                     mainHandler.post { onError("speech_timeout") }
                 }
-            })
+            }, TIMEOUT_MS)
 
             Timber.d("VoskSTT: listening started")
         } catch (e: Exception) {
             Timber.e("VoskSTT: failed to start listening")
-            listening = false
+            stopListeningInternal()
             onError("vosk_error")
         }
     }
@@ -148,15 +150,20 @@ class VoskSttEngine(
     }
 
     private fun stopListeningInternal() {
-        if (listening) {
-            try {
-                speechService?.stop()
-            } catch (_: Exception) {}
-            listening = false
-        }
+        listening = false
+        // The service keeps reading the microphone after a result, so it must always be stopped before release
+        try {
+            speechService?.stop()
+        } catch (_: Exception) {}
         try {
             speechService?.shutdown()
         } catch (_: Exception) {}
         speechService = null
+        recognizer?.close()
+        recognizer = null
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 30_000
     }
 }

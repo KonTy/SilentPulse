@@ -34,7 +34,6 @@
     <string name="menu_info">تفاصيل</string>
     <string name="menu_save">حفظ إلى المعرض</string>
     <string name="menu_share">مشاركة</string>
-    <string name="main_drawer_open_cd">فتح درج التنقل</string>
     <string name="main_title_selected">%d محددة</string>
     <string name="main_menu_clear">مسح</string>
     <string name="main_menu_archive">أرشفة</string>

@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.OperationApplicationException
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Build
 import android.os.RemoteException
@@ -30,10 +31,19 @@ class StoredContact(
     val rawContactIds: List<Long>,
     val editableRawContactIds: List<Long>,
     /** The raw contact that receives the name, photo and new details, or null if every account is read-only. */
-    val primaryRawContactId: Long?
+    val primaryRawContactId: Long?,
+    /** The synced account behind [primaryRawContactId], or null when it is stored only on this device. */
+    val primaryAccount: String?,
+    /** Each raw contact's version, which changes whenever any app changes that contact. */
+    val versions: Map<Long, Long>,
+    /** The row and raw contact of the photo being shown, when it can be changed. */
+    val photoRow: Pair<Long, Long>?
 ) {
     val record: ContactRecord = ContactRows.toRecord(rows, summary.starred, summary.photoUri != null)
 }
+
+/** The contact was changed elsewhere after it was loaded, so nothing was saved. */
+class ContactChangedException : Exception()
 
 sealed class PhotoChange {
     object Keep : PhotoChange()
@@ -63,7 +73,9 @@ class AddressBookStore(private val context: Context) {
 
     fun load(uri: Uri): StoredContact? {
         val contactUri = resolve(uri) ?: return null
-        val summary = summaries(contactUri).firstOrNull() ?: return null
+        val summary = summaries(contactUri).singleOrNull() ?: return null
+        // Another app may ask to edit one account's part of a contact. Leave the other accounts alone then.
+        val requestedRawId = uri.lastPathSegment?.toLongOrNull()?.takeIf { uri.pathSegments.first() == "raw_contacts" }
         val rows = mutableListOf<ContactRow>()
         dataCursor("${Data.CONTACT_ID}=?", arrayOf(summary.id.toString()))?.use { cursor ->
             while (cursor.moveToNext()) rows += cursor.row()
@@ -77,31 +89,61 @@ class AddressBookStore(private val context: Context) {
             Data.CONTENT_URI, arrayOf(Data.RAW_CONTACT_ID), "${Data.CONTACT_ID}=? AND ${Data.IS_READ_ONLY}=1",
             arrayOf(summary.id.toString()), null
         )?.use { cursor -> while (cursor.moveToNext()) readOnlyIds += cursor.getLong(0) }
+        try {
+            resolver.query(
+                RawContacts.CONTENT_URI, arrayOf(RawContacts._ID),
+                "${RawContacts.CONTACT_ID}=? AND raw_contact_is_read_only=1", arrayOf(summary.id.toString()), null
+            )?.use { cursor -> while (cursor.moveToNext()) readOnlyIds += cursor.getLong(0) }
+        } catch (_: SQLiteException) {
+            // Not every provider has this column
+        } catch (_: IllegalArgumentException) {
+            // Not every provider allows this column
+        }
+        val accounts = mutableMapOf<Long, String?>()
+        val versions = mutableMapOf<Long, Long>()
+        val localType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) RawContacts.getLocalAccountType(context) else null
         val all = mutableListOf<Long>()
         val editable = mutableListOf<Long>()
         resolver.query(
             RawContacts.CONTENT_URI,
-            arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE),
+            arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME, RawContacts.VERSION),
             "${RawContacts.CONTACT_ID}=? AND ${RawContacts.DELETED}=0", arrayOf(summary.id.toString()), RawContacts._ID
         )?.use { cursor ->
             while (cursor.moveToNext()) {
-                all += cursor.getLong(0)
-                if (cursor.getString(1) !in readOnlyTypes && cursor.getLong(0) !in readOnlyIds) editable += cursor.getLong(0)
+                val id = cursor.getLong(0)
+                all += id
+                versions[id] = cursor.getLong(3)
+                accounts[id] = cursor.getString(2).takeIf { cursor.getString(1) != null && cursor.getString(1) != localType }
+                if (cursor.getString(1) !in readOnlyTypes && id !in readOnlyIds &&
+                    (requestedRawId == null || requestedRawId == id)) editable += id
             }
         }
         val nameSource = resolver.query(contactUri, arrayOf(Contacts.NAME_RAW_CONTACT_ID), null, null, null)
             ?.use { if (it.moveToFirst()) it.getLong(0) else null }
-        return StoredContact(summary, rows, all, editable, nameSource?.takeIf { it in editable } ?: editable.firstOrNull())
+        val photoId = resolver.query(contactUri, arrayOf(Contacts.PHOTO_ID), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getLong(0) else 0 } ?: 0
+        val photoRow = if (photoId == 0L) null else resolver.query(
+            Data.CONTENT_URI, arrayOf(Data._ID, Data.RAW_CONTACT_ID), "${Data._ID}=?", arrayOf(photoId.toString()), null
+        )?.use { if (it.moveToFirst()) it.getLong(0) to it.getLong(1) else null }?.takeIf { it.second in editable }
+        val primary = nameSource?.takeIf { it in editable } ?: editable.firstOrNull()
+        return StoredContact(summary, rows, all, editable, primary, accounts[primary], versions, photoRow)
     }
 
     /** Accepts contact, lookup, raw contact and data URIs. */
     private fun resolve(uri: Uri): Uri? {
         if (uri.authority != ContactsContract.AUTHORITY) return null
         val path = uri.pathSegments
+        val hasId = path.size == 2 && path[1].toLongOrNull() != null
         return when (path.firstOrNull()) {
-            "raw_contacts" -> RawContacts.getContactLookupUri(resolver, uri)?.let { Contacts.lookupContact(resolver, it) }
-            "data" -> Data.getContactLookupUri(resolver, uri)?.let { Contacts.lookupContact(resolver, it) }
-            "contacts" -> if (path.getOrNull(1) == "lookup") Contacts.lookupContact(resolver, uri) else uri
+            "raw_contacts" -> if (!hasId) null
+                else RawContacts.getContactLookupUri(resolver, uri)?.let { Contacts.lookupContact(resolver, it) }
+            "data" -> if (!hasId) null
+                else Data.getContactLookupUri(resolver, uri)?.let { Contacts.lookupContact(resolver, it) }
+            "contacts" -> when {
+                path.getOrNull(1) == "lookup" && path.size in 3..4 -> Contacts.lookupContact(resolver, uri)
+                hasId -> uri
+                else -> null
+            }
             else -> null
         }
     }
@@ -117,11 +159,10 @@ class AddressBookStore(private val context: Context) {
         }
     }
 
-    fun count(): Int = resolver.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID), null, null, null)
-        ?.use { it.count } ?: throw RemoteException("Contacts unavailable")
-
+    /** Visits every contact, including those whose only data is a photo or something this app cannot read. */
     fun forEachRecord(block: (contactId: Long, record: ContactRecord) -> Unit) {
         val cursor = dataCursor(null, null) ?: throw RemoteException("Contacts unavailable")
+        val visited = HashSet<Long>()
         cursor.use {
             val contactId = cursor.getColumnIndexOrThrow(Data.CONTACT_ID)
             val starred = cursor.getColumnIndexOrThrow(Data.STARRED)
@@ -135,59 +176,95 @@ class AddressBookStore(private val context: Context) {
                 val last = !cursor.moveToNext() || cursor.getLong(contactId) != id
                 cursor.moveToPrevious()
                 if (last) {
-                    block(id, ContactRows.toRecord(rows, isStarred, hasPhoto))
+                    visited += id
+                    val record = ContactRows.toRecord(rows, isStarred, hasPhoto)
+                    block(id, if (record.isEmpty) record.copy(name = ContactName(given = displayName(id))) else record)
                     rows = mutableListOf()
                 }
             }
         }
+        summaries(Contacts.CONTENT_URI).filter { it.id !in visited }.forEach {
+            block(it.id, ContactRecord(ContactName(given = it.name), starred = it.starred, hasPhoto = it.photoUri != null))
+        }
     }
+
+    private fun displayName(contactId: Long): String =
+        summaries(ContentUris.withAppendedId(Contacts.CONTENT_URI, contactId)).firstOrNull()?.name.orEmpty()
 
     fun photo(contactId: Long): ByteArray? {
         val uri = ContentUris.withAppendedId(Contacts.CONTENT_URI, contactId)
         return Contacts.openContactPhotoInputStream(resolver, uri, true)?.use { it.readBytes() }
     }
 
-    /**
-     * Stores new contacts on this device only, never in a synced account. Each call is one transaction.
-     */
-    fun insert(contacts: List<ImportedContact>): List<Uri> {
+    /** Stores a new contact on this device only, never in a synced account, and returns its address. */
+    fun insert(contact: ImportedContact): Uri? {
         val operations = ArrayList<ContentProviderOperation>()
-        val rawIndexes = contacts.map { contact ->
-            operations.size.also { addInsert(operations, contact.record, contact.photo) }
-        }
-        val results = apply(operations)
-        return rawIndexes.map { requireNotNull(results[it].uri) }
+        addInsert(operations, contact.record, contact.photo)
+        return apply(operations).first().uri?.let(::lookupUri)
     }
+
+    /** Stores all [contacts] on this device in one transaction, or none of them. Returns whether they were stored. */
+    fun insertAll(contacts: List<ImportedContact>): Boolean {
+        val operations = ArrayList<ContentProviderOperation>()
+        contacts.forEach { addInsert(operations, it.record, it.photo) }
+        val newest = newestRawContact()
+        return try {
+            apply(operations)
+            true
+        } catch (_: OperationApplicationException) {
+            false
+        } catch (e: SecurityException) {
+            throw e
+        } catch (_: Exception) {
+            // The reply can be lost after the contacts were stored. Trying again would then store them twice.
+            newestRawContact() > newest
+        }
+    }
+
+    private fun newestRawContact(): Long = resolver.query(
+        RawContacts.CONTENT_URI, arrayOf(RawContacts._ID), null, null, "${RawContacts._ID} DESC"
+    )?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: throw RemoteException("Contacts unavailable")
 
     fun lookupUri(rawContactUri: Uri): Uri? = RawContacts.getContactLookupUri(resolver, rawContactUri)
 
-    fun save(stored: StoredContact, edited: ContactRecord, photo: PhotoChange) {
+    /** Returns the saved contact's address. Throws [ContactChangedException] rather than overwrite newer changes. */
+    fun save(stored: StoredContact, edited: ContactRecord, photo: PhotoChange): Uri? {
+        val address = Contacts.getLookupUri(stored.summary.id, stored.summary.lookupKey)
+        if (edited == editable(stored) && photo is PhotoChange.Keep) return address
         val primary = stored.primaryRawContactId
         val operations = ArrayList<ContentProviderOperation>()
+        // The provider checks these inside the same transaction, before it changes anything
+        stored.versions.filterKeys { primary == null || it in stored.editableRawContactIds }.forEach { (rawId, version) ->
+            operations += ContentProviderOperation.newAssertQuery(RawContacts.CONTENT_URI)
+                .withSelection("${RawContacts._ID}=? AND ${RawContacts.CONTACT_ID}=? AND ${RawContacts.VERSION}=? AND " +
+                    "${RawContacts.DELETED}=0", arrayOf(rawId, stored.summary.id, version).map { it.toString() }.toTypedArray())
+                .withExpectedCount(1).build()
+        }
         if (primary == null) {
             // Every linked account is read-only, so keep the changes in a device contact joined to them.
             val original = stored.record.details.map { it.kind to it.value }.toSet()
             val additions = edited.copy(details = edited.details.filter { (it.kind to it.value) !in original })
+            val index = operations.size
             addInsert(operations, additions, (photo as? PhotoChange.Replace)?.jpeg)
             stored.rawContactIds.forEach { rawId ->
                 operations += ContentProviderOperation.newUpdate(AggregationExceptions.CONTENT_URI)
                     .withValue(AggregationExceptions.TYPE, AggregationExceptions.TYPE_KEEP_TOGETHER)
-                    .withValueBackReference(AggregationExceptions.RAW_CONTACT_ID1, 0)
+                    .withValueBackReference(AggregationExceptions.RAW_CONTACT_ID1, index)
                     .withValue(AggregationExceptions.RAW_CONTACT_ID2, rawId)
                     .build()
             }
-            apply(operations)
-            return
+            applyIfUnchanged(stored, operations)
+            return address
         }
 
         val original = editable(stored)
         val rows = stored.rows.filter { it.rawContactId == primary }
         fun single(mimeType: String, changed: Boolean, columns: Map<String, Any?>, keep: Boolean) {
             if (!changed) return
-            val row = rows.firstOrNull { it.mimeType == mimeType }
+            val row = ContactRows.source(rows, mimeType)
             when {
                 row == null && keep -> operations += insertRow(primary, columns + (Data.MIMETYPE to mimeType))
-                row != null && keep -> operations += updateRow(row.id, columns)
+                row != null && (keep || ContactRows.hasHiddenValues(row)) -> operations += updateRow(row.id, columns)
                 row != null -> operations += deleteRow(row.id)
             }
         }
@@ -198,7 +275,7 @@ class AddressBookStore(private val context: Context) {
         single(Organization.CONTENT_ITEM_TYPE,
             original.company != edited.company || original.jobTitle != edited.jobTitle,
             mapOf(Organization.COMPANY to edited.company, Organization.TITLE to edited.jobTitle),
-            edited.company.isNotBlank() || edited.jobTitle.isNotBlank() || original.department.isNotBlank())
+            edited.company.isNotBlank() || edited.jobTitle.isNotBlank())
         single(Note.CONTENT_ITEM_TYPE, original.note != edited.note,
             mapOf(Note.NOTE to edited.note), edited.note.isNotBlank())
 
@@ -209,19 +286,31 @@ class AddressBookStore(private val context: Context) {
             operations += insertRow(primary, ContactRows.detailColumns(it) + (Data.MIMETYPE to it.kind.mimeType))
         }
 
-        if (photo !is PhotoChange.Keep) {
-            stored.editableRawContactIds.forEach { rawId ->
-                operations += ContentProviderOperation.newDelete(Data.CONTENT_URI)
-                    .withSelection("${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?",
-                        arrayOf(rawId.toString(), PhotoRow.CONTENT_ITEM_TYPE)).build()
-            }
-        }
+        // Other linked accounts keep their own photos
+        if (photo is PhotoChange.Remove) stored.photoRow?.let { operations += deleteRow(it.first) }
         if (photo is PhotoChange.Replace) {
+            val ownPhoto = "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?"
+            val arguments = arrayOf(primary.toString(), PhotoRow.CONTENT_ITEM_TYPE)
+            operations += ContentProviderOperation.newDelete(Data.CONTENT_URI).withSelection(ownPhoto, arguments).build()
             operations += insertRow(primary, mapOf(
                 Data.MIMETYPE to PhotoRow.CONTENT_ITEM_TYPE, PhotoRow.PHOTO to photo.jpeg, Data.IS_SUPER_PRIMARY to 1
             ))
+            // The provider can drop a photo without reporting it, which would lose the old one too
+            operations += ContentProviderOperation.newAssertQuery(Data.CONTENT_URI)
+                .withSelection(ownPhoto, arguments).withExpectedCount(1).build()
         }
-        if (operations.isNotEmpty()) apply(operations)
+        applyIfUnchanged(stored, operations)
+        return lookupUri(ContentUris.withAppendedId(RawContacts.CONTENT_URI, primary)) ?: address
+    }
+
+    private fun applyIfUnchanged(stored: StoredContact, operations: ArrayList<ContentProviderOperation>) {
+        try {
+            apply(operations)
+        } catch (e: OperationApplicationException) {
+            val current = load(ContentUris.withAppendedId(Contacts.CONTENT_URI, stored.summary.id))
+            if (current?.versions != stored.versions) throw ContactChangedException()
+            throw e
+        }
     }
 
     /** The parts of [stored] that the editor may change. Details keep their row IDs. */
@@ -232,13 +321,15 @@ class AddressBookStore(private val context: Context) {
         return single.copy(
             note = noteRow?.values?.get(Note.NOTE).orEmpty(),
             details = stored.rows.filter { it.rawContactId in stored.editableRawContactIds }
-                .mapNotNull(ContactRows::toDetail)
+                .mapNotNull(ContactRows::toDetail),
+            otherNicknames = emptyList(),
+            otherJobs = emptyList()
         )
     }
 
-    fun setStarred(contactId: Long, starred: Boolean) {
+    fun setStarred(contactId: Long, starred: Boolean): Boolean {
         val values = ContentValues().apply { put(Contacts.STARRED, if (starred) 1 else 0) }
-        resolver.update(ContentUris.withAppendedId(Contacts.CONTENT_URI, contactId), values, null, null)
+        return resolver.update(ContentUris.withAppendedId(Contacts.CONTENT_URI, contactId), values, null, null) > 0
     }
 
     fun delete(contact: ContactSummary): Boolean =
@@ -317,7 +408,7 @@ class DetailChanges(val added: List<ContactDetail>, val updated: List<ContactDet
             val kept = edited.filter { it.dataId != null && it.dataId in before }
             val keptIds = kept.mapNotNull { it.dataId }.toSet()
             return DetailChanges(
-                added = edited.filter { it.dataId == null },
+                added = edited.filter { it.dataId == null || it.dataId !in before },
                 updated = kept.filter { it != before[it.dataId] },
                 removed = original.mapNotNull { it.dataId }.filter { it !in keptIds }
             )

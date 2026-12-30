@@ -119,10 +119,10 @@ class AddressBookActivity : QkThemedActivity() {
     }
 
     private fun readMode() {
-        val type = intent.resolveType(this).orEmpty()
         when (intent.action) {
             Intent.ACTION_INSERT_OR_EDIT -> mode = Mode.ADD_TO_CONTACT
             Intent.ACTION_PICK, Intent.ACTION_GET_CONTENT -> {
+                val type = intent.resolveType(this).orEmpty()
                 pickKind = listOf(DetailKind.PHONE, DetailKind.EMAIL, DetailKind.ADDRESS)
                     .firstOrNull { it.mimeType.substringAfter('/') == type.substringAfter('/') }
                 mode = if (pickKind == null) Mode.PICK_CONTACT else Mode.PICK_DETAIL
@@ -132,7 +132,10 @@ class AddressBookActivity : QkThemedActivity() {
 
     private fun openSharedFile() {
         val uri = intent.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || uri.authority == ContactsContract.AUTHORITY) return
+        if (intent.action != Intent.ACTION_VIEW) return
+        // The contacts database can itself be asked for a vCard, but its other addresses just mean "show the list"
+        if (uri.authority == ContactsContract.AUTHORITY &&
+            uri.pathSegments.getOrNull(1) !in listOf("as_vcard", "as_multi_vcard")) return
         model.inspect(uri)
         intent.data = null
     }
@@ -191,6 +194,7 @@ class AddressBookActivity : QkThemedActivity() {
     }
 
     private fun create() {
+        if (!hasPermission()) return requestPermission()
         val editor = Intent(this, ContactEditActivity::class.java).setAction(Intent.ACTION_INSERT)
         if (mode == Mode.ADD_TO_CONTACT) forward(editor) else startActivity(editor)
     }
@@ -219,7 +223,12 @@ class AddressBookActivity : QkThemedActivity() {
             Mode.ADD_TO_CONTACT ->
                 forward(Intent(this, ContactEditActivity::class.java).setAction(Intent.ACTION_EDIT).setData(uri))
             Mode.PICK_DETAIL -> lifecycleScope.launch {
-                val details = withContext(Dispatchers.IO) { store.load(uri) }?.record?.details.orEmpty()
+                val stored = try {
+                    withContext(Dispatchers.IO) { store.load(uri) }
+                } catch (_: SecurityException) {
+                    return@launch refresh()
+                }
+                val details = stored?.record?.shownDetails.orEmpty()
                     .filter { it.kind == pickKind && it.dataId != null }
                 when (details.size) {
                     0 -> Toast.makeText(this@AddressBookActivity, R.string.address_book_no_matches, Toast.LENGTH_SHORT).show()

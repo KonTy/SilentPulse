@@ -29,22 +29,31 @@ import ezvcard.property.Url
 import ezvcard.property.VCardProperty
 import ezvcard.util.PartialDate
 import java.io.Closeable
+import java.io.FilterReader
+import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.PushbackInputStream
+import java.io.Reader
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.Locale
 
 class ImportedContact(val record: ContactRecord, val photo: ByteArray?)
 
 /** Streams contacts out of a vCard 2.1, 3.0 or 4.0 file one at a time, so photos never accumulate in memory. */
-class ContactVCardReader(input: InputStream) : Closeable {
-    private val reader = VCardReader(decode(input))
+class ContactVCardReader(input: InputStream, private val charset: Charset? = null) : Closeable {
+    private val source = LimitedReader(decode(input))
+    private val reader = VCardReader(source)
 
     fun next(): ImportedContact? {
         while (true) {
+            source.startCard()
             val card = reader.readNext() ?: return null
             val photo = card.photos.firstNotNullOfOrNull { it.data?.takeIf { data -> data.isNotEmpty() } }
             val record = ContactVCards.toRecord(card, photo != null)
@@ -69,10 +78,59 @@ class ContactVCardReader(input: InputStream) : Closeable {
             startsWith(0xEF, 0xBB, 0xBF) -> Charsets.UTF_8 to 3
             startsWith(0xFF, 0xFE) -> Charsets.UTF_16LE to 2
             startsWith(0xFE, 0xFF) -> Charsets.UTF_16BE to 2
-            else -> Charsets.UTF_8 to 0
+            else -> (charset ?: Charsets.UTF_8) to 0
         }
         if (count > skip) stream.unread(head, skip, count - skip)
         return InputStreamReader(stream, charset)
+    }
+
+    /** Stops a damaged or hostile file from filling memory with one endless contact. */
+    private class LimitedReader(reader: Reader) : FilterReader(reader) {
+        private var remaining = MAX_CARD_CHARS
+
+        fun startCard() {
+            remaining = MAX_CARD_CHARS
+        }
+
+        override fun read(): Int = super.read().also { if (it >= 0) use(1) }
+        override fun read(buffer: CharArray, offset: Int, length: Int): Int =
+            super.read(buffer, offset, length).also { if (it > 0) use(it) }
+
+        private fun use(count: Int) {
+            remaining -= count
+            if (remaining < 0) throw IOException("Contact too large")
+        }
+    }
+
+    companion object {
+        private const val MAX_CARD_CHARS = 16_000_000
+
+        /** Old files may use a regional encoding: the one they name, or else the usual Windows one. */
+        fun detectCharset(open: () -> InputStream): Charset {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+            val buffer = CharArray(8192)
+            try {
+                InputStreamReader(open(), decoder).use { while (it.read(buffer) >= 0) Unit }
+                return Charsets.UTF_8
+            } catch (_: CharacterCodingException) {
+                // Not UTF-8
+            }
+            var named: Charset? = null
+            InputStreamReader(open(), Charsets.ISO_8859_1).use { reader ->
+                var tail = ""
+                while (named == null) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    val text = tail + String(buffer, 0, count)
+                    named = Regex("CHARSET=\"?([A-Za-z0-9_-]+)(?=[\";:])", RegexOption.IGNORE_CASE).findAll(text)
+                        .mapNotNull { match -> runCatching { Charset.forName(match.groupValues[1]) }.getOrNull() }
+                        .firstOrNull { it != Charsets.UTF_8 }
+                    tail = text.takeLast(60)
+                }
+            }
+            return named ?: runCatching { Charset.forName("windows-1252") }.getOrDefault(Charsets.ISO_8859_1)
+        }
     }
 }
 
@@ -126,6 +184,22 @@ object ContactVCards {
         DetailKind.EVENT to Event.TYPE_OTHER, DetailKind.RELATION to Relation.TYPE_FRIEND
     )
 
+    /** vCard 4 relationship names. */
+    private val relationTypes = mapOf(
+        "spouse" to Relation.TYPE_SPOUSE, "child" to Relation.TYPE_CHILD, "parent" to Relation.TYPE_PARENT,
+        "sibling" to Relation.TYPE_RELATIVE, "kin" to Relation.TYPE_RELATIVE, "friend" to Relation.TYPE_FRIEND
+    )
+
+    // The library writes and reads extension properties as raw text.
+    private fun escape(text: String) = text.replace("\\", "\\\\").replace("\r\n", "\n").replace("\n", "\\n")
+        .replace(",", "\\,").replace(";", "\\;")
+
+    private fun unescape(text: String?) = text?.let { raw ->
+        Regex("""\\(.)""").replace(raw) { match ->
+            if (match.groupValues[1].equals("n", ignoreCase = true)) "\n" else match.groupValues[1]
+        }
+    }
+
     fun fromRecord(record: ContactRecord, photo: ByteArray?): VCard = VCard(VCardVersion.V3_0).apply {
         setProperty(StructuredName().apply {
             family = record.name.family.orNull()
@@ -135,7 +209,8 @@ object ContactVCards {
             record.name.suffix.orNull()?.let { suffixes.add(it) }
         })
         setFormattedName(record.displayName)
-        record.nickname.orNull()?.let { setNickname(it) }
+        (listOf(record.nickname) + record.otherNicknames).filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+            ?.let { setNickname(*it.toTypedArray()) }
         if (record.company.isNotBlank() || record.department.isNotBlank()) {
             setProperty(Organization().apply {
                 values.add(record.company)
@@ -153,7 +228,17 @@ object ContactVCards {
             else labels[detail.kind]?.get(detail.type)?.let { "_\$!<$it>!\$_" }
             if (label.isNullOrBlank()) return
             this.group = "item${++group}"
-            addExtendedProperty(LABEL, label).group = this.group
+            addExtendedProperty(LABEL, escape(label)).group = this.group
+        }
+
+        record.otherJobs.forEach { job ->
+            val name = "item${++group}"
+            addOrganization(Organization().apply {
+                this.group = name
+                values.add(job.company)
+                job.department.orNull()?.let { values.add(it) }
+            })
+            job.title.orNull()?.let { addTitle(it).group = name }
         }
 
         record.details.forEach { detail ->
@@ -193,11 +278,11 @@ object ContactVCards {
                         birthday = Birthday(calendar).apply {
                             if (year == null) setParameter(OMIT_YEAR, YEARLESS.toString())
                         }
-                    } else addExtendedProperty(DATE, detail.value).label(
+                    } else addExtendedProperty(DATE, escape(detail.value)).label(
                         if (detail.type == Event.TYPE_BIRTHDAY) detail.copy(type = CUSTOM, label = "Birthday") else detail
                     )
                 }
-                DetailKind.RELATION -> addExtendedProperty(RELATED, detail.value).label(detail)
+                DetailKind.RELATION -> addExtendedProperty(RELATED, escape(detail.value)).label(detail)
             }
         }
         record.ims.forEach { im ->
@@ -212,7 +297,7 @@ object ContactVCards {
     fun toRecord(card: VCard, hasPhoto: Boolean): ContactRecord {
         val groupLabels = card.extendedProperties
             .filter { it.propertyName.equals(LABEL, ignoreCase = true) && it.group != null }
-            .associate { it.group.lowercase(Locale.ROOT) to it.value.orEmpty() }
+            .associate { it.group.lowercase(Locale.ROOT) to unescape(it.value).orEmpty() }
 
         fun detail(kind: DetailKind, property: VCardProperty, value: String?, type: Int?, postal: PostalParts? = null):
             ContactDetail? {
@@ -277,9 +362,14 @@ object ContactVCards {
             (card.getExtendedProperties("ANNIVERSARY") + card.getExtendedProperties("X-ANNIVERSARY")).forEach {
                 add(detail(DetailKind.EVENT, it, dateText(it.value), Event.TYPE_ANNIVERSARY))
             }
-            card.getExtendedProperties(DATE).forEach { add(detail(DetailKind.EVENT, it, dateText(it.value), null)) }
-            card.getExtendedProperties(RELATED).forEach { add(detail(DetailKind.RELATION, it, it.value, null)) }
-        }.filterNotNull().distinctBy { it.kind to ContactRows.normalize(it) }
+            card.getExtendedProperties(DATE).forEach { add(detail(DetailKind.EVENT, it, dateText(unescape(it.value)), null)) }
+            card.getExtendedProperties(RELATED).forEach { add(detail(DetailKind.RELATION, it, unescape(it.value), null)) }
+            card.relations.forEach { related ->
+                val types = typesOf(related)
+                add(detail(DetailKind.RELATION, related, related.text ?: related.uri, relationTypes.entries
+                    .firstOrNull { it.key in types }?.value))
+            }
+        }.filterNotNull().distinctBy { it.key }
 
         val structured = card.structuredName
         val name = ContactName(
@@ -287,17 +377,30 @@ object ContactVCards {
             structured?.additionalNames.orEmpty().joinToString(" ").trim(), structured?.family.orEmpty().trim(),
             structured?.suffixes.orEmpty().joinToString(" ").trim()
         )
-        val organization = card.getProperty(Organization::class.java)?.values.orEmpty()
-        val nickname = card.getProperties(Nickname::class.java).flatMap { it.values }.joinToString(", ")
+        val titles = card.getProperties(Title::class.java).filter { !it.value.isNullOrBlank() }.toMutableList()
+        val jobs = card.organizations.map { organization ->
+            // A title belongs to the organization in the same group, or else to the first one
+            val title = organization.group?.let { group -> titles.firstOrNull { it.group == group } }
+                ?.also { titles.remove(it) }
+            Job(organization.values.firstOrNull().orEmpty().trim(),
+                organization.values.drop(1).filter { it.isNotBlank() }.joinToString(", "), title?.value.orEmpty())
+        }.toMutableList()
+        if (titles.isNotEmpty()) {
+            val title = titles.joinToString(", ") { it.value }
+            if (jobs.firstOrNull()?.title?.isEmpty() == true) jobs[0] = jobs[0].copy(title = title) else jobs.add(0, Job(title = title))
+        }
+        jobs.removeAll { it == Job() }
+        val job = jobs.firstOrNull() ?: Job()
+        val nicknames = card.getProperties(Nickname::class.java).flatMap { it.values }.filter { it.isNotBlank() }.distinct()
         val formatted = card.formattedName?.value.orEmpty().trim()
-        val derived = listOf(organization.firstOrNull().orEmpty(), nickname) + details.map { it.value }
+        val derived = listOf(job.company, nicknames.firstOrNull().orEmpty()) + details.map { it.value }
         return ContactRecord(
             name = if (name.full.isBlank() && derived.none { it.trim() == formatted }) ContactName(given = formatted)
             else name,
-            nickname = nickname,
-            company = organization.firstOrNull().orEmpty().trim(),
-            department = organization.drop(1).filter { it.isNotBlank() }.joinToString(", "),
-            jobTitle = card.getProperties(Title::class.java).mapNotNull { it.value?.orNull() }.joinToString(", "),
+            nickname = nicknames.firstOrNull().orEmpty(),
+            company = job.company,
+            department = job.department,
+            jobTitle = job.title,
             note = card.notes.mapNotNull { it.value?.orNull() }.joinToString("\n\n"),
             details = details,
             ims = card.impps.mapNotNull { im ->
@@ -306,7 +409,9 @@ object ContactVCards {
             }.distinct(),
             starred = card.getProperties(Categories::class.java).flatMap { it.values }
                 .any { it.trim().equals(STARRED, ignoreCase = true) },
-            hasPhoto = hasPhoto
+            hasPhoto = hasPhoto,
+            otherNicknames = nicknames.drop(1),
+            otherJobs = jobs.drop(1).distinct()
         )
     }
 
@@ -367,7 +472,14 @@ object ContactVCards {
     fun parseDate(text: String): Triple<Int?, Int, Int>? {
         val match = Regex("""^(?:(\d{4})-?|--)(\d{2})-?(\d{2})(?:T.*)?$""").find(text.trim()) ?: return null
         val (year, month, day) = match.destructured
-        if (month.toInt() !in 1..12 || day.toInt() !in 1..31) return null
+        try {
+            // Without a year, 29 February is possible
+            GregorianCalendar(year.toIntOrNull() ?: 2000, month.toInt() - 1, day.toInt()).apply {
+                if (get(Calendar.MONTH) != month.toInt() - 1 || get(Calendar.DAY_OF_MONTH) != day.toInt()) return null
+            }
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
         return Triple(year.toIntOrNull(), month.toInt(), day.toInt())
     }
 

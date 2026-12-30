@@ -31,11 +31,11 @@ private const val TAG = "VoiceAssistantSvc"
  * ## Two-phase listening:
  *   **Phase 1 — Vosk keyword spotter (silent, low-CPU):**
  *   [VoskWakeWordDetector] runs Vosk with a grammar constrained to just
- *   `["computer", "[unk]"]`.  It reads raw PCM via AudioRecord — zero beeps,
+ *   the wake word and some decoys.  It reads raw PCM via AudioRecord — zero beeps,
  *   zero SpeechRecognizer restarts, minimal battery drain.
  *
  *   **Phase 2 — STT (one-shot):**
- *   When Vosk hears "Computer", it releases the mic and hands off to Android's
+ *   When Vosk hears the wake word, it releases the mic and hands off to Android's
  *   [SpeechRecognizer] for a single free-form recognition pass.  The recognizer
  *   plays its natural beep — **this is the "ready" signal the user hears**.
  *   After the result (or error), STT shuts down and we return to Phase 1.
@@ -94,7 +94,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
     /**
      * Counts how many consecutive STT attempts returned an empty command
-     * (user said "Computer" with no follow-up) or a no_match error.
+     * (user said the wake word with no follow-up) or a no_match error.
      * Reset to 0 on any real command or when returning to wake-word detection.
      * Capped at MAX_STT_RETRIES — then we go back to wake word and stop prompting.
      */
@@ -104,6 +104,28 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private var wakeWordDetector: VoskWakeWordDetector? = null
     private var voskModelReady = false
     private var speechFailure: String? = null
+    private var announced = false
+    /** Changes whenever listening for a command ends, so that late results from it are ignored. */
+    private var commandToken = 0
+    private var wakeWordFailures = 0
+    private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key?.startsWith("drivemode_stt") == true || key?.startsWith("drivemode_vosk") == true ||
+            key?.startsWith("drivemode_whisper") == true) {
+            mainHandler.removeCallbacks(reloadSttEngine)
+            mainHandler.postDelayed(reloadSttEngine, SETTINGS_DELAY_MS)
+        }
+    }
+    private val reloadSttEngine = Runnable {
+        if (destroyed) return@Runnable
+        val failed = speechFailure
+        stopCommand()
+        sttEngine?.shutdown()
+        initSttEngine()
+        // A speech output failure is unrelated to this setting
+        if (failed != null && voiceInteractor.isReady) speechFailure = null
+        refreshAssistantNotification()
+        resumeWakeWord()
+    }
     private var companionReplyTimeout: Runnable? = null
 
     companion object {
@@ -118,6 +140,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
         /** Delay before retrying after a fatal STT error. */
         private const val ERROR_RETRY_DELAY_MS = 2_000L
+        private const val MAX_RETRY_DELAY_MS = 60_000L
+        private const val SETTINGS_DELAY_MS = 500L
     }
 
     // ── Broadcast receiver for TTS replies from target apps ───────────────────
@@ -193,10 +217,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             if (intent?.action != WidgetPrefs.ACTION_STOP_SPEAKING) return
             cancelCompanionInteraction()
         Log.d(TAG, "stopSpeakingReceiver: stop + resume wake word")
-            confirmWorkflow?.reset()
-            confirmWorkflow = null
-            smsReadingList = emptyList()
-            smsReadingIndex = 0
+            stopCommand()
             voiceInteractor.interrupt { resumeWakeWord() }
         }
     }
@@ -234,8 +255,6 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         Log.d(TAG, "onCreate()")
-        // Mark as running immediately so the widget reflects reality
-        WidgetPrefs.setVoiceAst(this, true)
         DriveModeWidgetProvider.refreshAll(this)
         voiceInteractor = VoiceInteractor(
             this,
@@ -289,6 +308,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             IntentFilter(WidgetPrefs.ACTION_STOP_SPEAKING),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        WidgetPrefs.getPrefs(this).registerOnSharedPreferenceChangeListener(settingsListener)
         initSttEngine()
         initVoskModel()
     }
@@ -354,6 +374,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             // (e.g. after force-stop + widget toggle).  Gracefully stop instead of crashing.
             Log.e(TAG, "Cannot start microphone foreground service from background")
             stopSelf()
+        } catch (e: IllegalStateException) {
+            // Android 12+ reports the same restriction this way
+            Log.e(TAG, "Foreground service start not allowed")
+            stopSelf()
         }
     }
 
@@ -384,7 +408,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (destroyed) return
         ttsReady = ::voiceInteractor.isInitialized && voiceInteractor.isReady
         Log.d(TAG, "maybeStartListening() ttsReady=$ttsReady voskModelReady=$voskModelReady")
+        if (announced) return
         if (ttsReady && voskModelReady) {
+            announced = true
             speechFailure = null
             val word = WidgetPrefs.getWakeWord(this@VoiceAssistantService)
             speak("Voice assistant ready. Say $word to activate.") { startWakeWordDetection() }
@@ -407,18 +433,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         speechFailure = code
         ttsReady = false
         isListening = false
-        sttEngine?.stopListening()
-        wakeWordDetector?.pause()
-        confirmWorkflow?.reset()
-        confirmWorkflow = null
+        stopCommand()
+        wakeWordDetector?.stop()
         cancelCompanionInteraction()
-        notifReaderActive = false
-        notifReaderAwaitingReply = false
-        notifReaderList = emptyList()
-        smsReadingList = emptyList()
-        outlookReadingActive = false
-        outlookAwaitingReply = false
-        outlookAwaitingForward = false
         refreshAssistantNotification()
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -431,8 +448,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         // any async engine teardown so they cannot re-enter after destroy.
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
-        // Mark as stopped so widget reflects reality even if killed by system
-        WidgetPrefs.setVoiceAst(this, false)
+        // The setting stays as the user left it: Android can stop the service for its own reasons.
+        WidgetPrefs.getPrefs(this).unregisterOnSharedPreferenceChangeListener(settingsListener)
         WidgetPrefs.broadcastStateChanged(this)
         DriveModeWidgetProvider.refreshAll(this)
         isListening = false
@@ -472,10 +489,12 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 voskModelReady = true
                 maybeStartListening()
             },
-            onModelError = { error ->
+            onModelError = {
                 if (destroyed) return@init
                 Log.e(TAG, "Vosk model failed")
-                speak("Wake word model failed to load. $error") {}
+                speechFailure = "wake_word_unavailable"
+                refreshAssistantNotification()
+                speak(SpeechFailure.message("wake_word_unavailable"))
             }
         )
     }
@@ -484,35 +503,47 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
         Log.d(TAG, "Starting Vosk wake word detection")
         wakeWordDetector?.start(
-            onWakeWordDetected = {
+            onDetected = {
                 if (destroyed) return@start
                 Log.d(TAG, "Wake word detected — switching to STT")
+                wakeWordFailures = 0
                 // Give an immediate audio cue so user knows to speak their command.
                 speak("Yes?") { startSttOneShot() }
             },
-            onListening = {
-                Log.d(TAG, "Vosk wake word listener ready")
-            },
-            onErr = { error ->
+            onError = {
                 if (destroyed) return@start
-                Log.e(TAG, "Vosk recognition failed")
-                speak("Wake word error: $error") {
-                    // Try to restart after a delay
-                    mainHandler.postDelayed({ startWakeWordDetection() }, ERROR_RETRY_DELAY_MS)
-                }
+                // Another app may be using the microphone. Keep trying quietly, less and less often.
+                val delay = (ERROR_RETRY_DELAY_MS shl wakeWordFailures.coerceAtMost(5)).coerceAtMost(MAX_RETRY_DELAY_MS)
+                wakeWordFailures++
+                mainHandler.removeCallbacks(retryWakeWord)
+                mainHandler.postDelayed(retryWakeWord, delay)
             }
         )
     }
-    private fun resumeWakeWord() {
-        if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
-        Log.d(TAG, "Resuming Vosk wake word detection")
+    private val retryWakeWord = Runnable { if (!isListening) startWakeWordDetection() }
+
+    /** Ends command recognition and every unfinished conversation, so the next command starts afresh. */
+    private fun stopCommand() {
+        commandToken++
         isListening = false
         sttRetryCount = 0
+        sttEngine?.stopListening()
         confirmWorkflow?.reset()
         confirmWorkflow = null
         smsReadingList  = emptyList()
         smsReadingIndex = 0
-        wakeWordDetector?.resume()
+        notifReaderActive = false
+        notifReaderAwaitingReply = false
+        notifReaderList = emptyList()
+        outlookReadingActive = false
+        outlookAwaitingReply = false
+        outlookAwaitingForward = false
+    }
+    private fun resumeWakeWord() {
+        if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
+        Log.d(TAG, "Resuming Vosk wake word detection")
+        stopCommand()
+        startWakeWordDetection()
     }
     // ── Phase 2: One-shot SpeechRecognizer (single beep, then done) ─────────
     private fun initSttEngine() {
@@ -526,17 +557,21 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             speak("Speech recognition unavailable.") { resumeWakeWord() }
             return
         }
+        wakeWordDetector?.stop()
+        mainHandler.removeCallbacks(retryWakeWord)
         isListening = true
+        val token = ++commandToken
         Log.d(TAG, "STT one-shot — listening for command")
         engine.startListening(
             onResult = { transcript ->
-                if (destroyed || speechFailure != null) return@startListening
+                if (destroyed || speechFailure != null || token != commandToken) return@startListening
+                commandToken++
                 isListening = false
                 // Stop the engine immediately — kills the internal continuation
                 // restart so it can't fire a spurious no_match error callback.
                 engine.stopListening()
                 Log.d(TAG, "STT result received")
-                // Strip any leading "computer" in case the user said it again
+                // Strip any leading the wake word in case the user said it again
                 // or it bled over from the wake word.
                 val command = transcript
                     .lowercase(Locale.getDefault())
@@ -548,7 +583,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                     sttRetryCount = 0
                     routeCommand(command)
                 } else {
-                    // User only said "computer" again or something unintelligible.
+                    // User only said the wake word again or something unintelligible.
                     // Allow up to MAX_STT_RETRIES re-prompts then give up.
                     sttRetryCount++
                     if (sttRetryCount < MAX_STT_RETRIES) {
@@ -560,9 +595,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 }
             },
             onError = { errorCode ->
-                if (destroyed) return@startListening
+                if (destroyed || token != commandToken) return@startListening
+                commandToken++
                 isListening = false
-                if (errorCode == "no_match" || errorCode == "speech_timeout") {
+                engine.stopListening()
+                if (errorCode in listOf("no_match", "speech_timeout", "recognizer_busy")) {
                     sttRetryCount++
                     if (sttRetryCount < MAX_STT_RETRIES) {
                         Log.d(TAG, "STT $errorCode — retry $sttRetryCount/$MAX_STT_RETRIES")
@@ -577,7 +614,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 } else {
                     Log.e(TAG, "STT unavailable — waiting for user to correct settings")
                     speechFailure = errorCode
-                    wakeWordDetector?.pause()
+                    wakeWordDetector?.stop()
                     confirmWorkflow?.reset()
                     confirmWorkflow = null
                     cancelCompanionInteraction()

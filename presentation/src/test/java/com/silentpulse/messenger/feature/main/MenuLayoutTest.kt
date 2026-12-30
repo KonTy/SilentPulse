@@ -1,6 +1,7 @@
 package com.silentpulse.messenger.feature.main
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +19,17 @@ class MenuLayoutTest {
         assertEquals(layout, MenuLayout.decode(layout.encode()))
         assertEquals(listOf(MenuEntry.STOCKS, MenuEntry.INBOX), layout.bar)
         assertEquals(listOf(MenuEntry.INVITE, MenuEntry.SETTINGS), layout.more.take(2))
+    }
+
+    @Test
+    fun `backups accept saved layouts and reject malformed ones`() {
+        for (good in listOf("", "|", MenuLayout.DEFAULT.encode(), "INBOX|FROM_A_NEWER_APP")) {
+            assertTrue(good, MenuLayout.isValid(good))
+        }
+        val tooMany = MenuEntry.entries.take(6).joinToString(",") + "|"
+        for (bad in listOf("INBOX", "INBOX,INBOX|", "INBOX|INBOX", "INBOX|SETTINGS|STOCKS", "INBOX,|", "inbox|", tooMany)) {
+            assertFalse(bad, MenuLayout.isValid(bad))
+        }
     }
 
     @Test

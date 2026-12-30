@@ -25,7 +25,7 @@ not a list of features already implemented in SilentPulse.
 
 ### Wake word
 
-Say **"Computer"** at any time while the assistant is running. The Vosk on-device keyword spotter hears it silently (zero beeps, minimal CPU). The mic then hands off to Android's on-device Speech Recognizer and plays a single beep so you know it is ready.
+Say **"Bubblegum"** (or the word you choose in the assistant's settings) at any time while the assistant is running, on its own or before other words, then wait for "Yes?" before giving your command. After a restart on Android 14 or later, open SilentPulse once to start listening again. The Vosk on-device keyword spotter hears it silently (zero beeps, minimal CPU). The mic then hands off to Android's on-device Speech Recognizer and plays a single beep so you know it is ready.
 
 ### Supported voice commands
 
@@ -41,14 +41,14 @@ Say **"Computer"** at any time while the assistant is running. The Vosk on-devic
 | **Stock prices** | "Stock price Microsoft" · "Stock price AAPL" · "Stock price crude oil" · "Stock price gold" |
 | **General questions** | "What is the capital of France?" · "Who invented the telephone?" |
 | **App control** | "Open Maps" · "Close Spotify" |
-| **Cross-app logging** | "Computer, Microcore, log weight 220 pounds" |
+| **Cross-app logging** | "Bubblegum" … "Microcore, log weight 220 pounds" |
 | **Help** | "Help" · "What can you do?" |
 
 ### Architecture — two-phase listening
 
 Stock lookup requires a command beginning with **"stock price"** (then a company, ticker or supported asset). Ordinary "what is..." / "how much..." questions and bare "price of..." requests no longer enter the stock handler merely because they contain a company name or words such as gold, coin or share.
 
-Phase 1 — **Vosk keyword spotter** runs continuously, constrained to the grammar `["computer", "[unk]"]`. It reads raw PCM via AudioRecord — zero beeps, zero SpeechRecognizer restarts, minimal battery drain.
+Phase 1 — **Vosk keyword spotter** runs continuously, constrained to the wake word plus everyday decoy words, and accepts it only with high confidence. It reads raw PCM via AudioRecord — zero beeps, zero SpeechRecognizer restarts, minimal battery drain.
 
 Phase 2 — When Vosk hears the wake word, it releases the mic and hands off to the selected offline STT engine. Android recognition requires the **API 31+ on-device recognizer**, not merely `EXTRA_PREFER_OFFLINE`; unavailable offline recognition is reported rather than falling back to the generic/cloud-capable recognizer. Vosk and Whisper remain local alternatives.
 
@@ -80,7 +80,7 @@ Only approved companion apps can be voice targets. SilentPulse:
 3. The target app replies with a package-scoped `TTS_REPLY` broadcast; SilentPulse requires a fresh, one-use request nonce, approved recipient identity, and pending request before speaking
 4. **One command, one reply, then back to the wake word.** Companion follow-up hints never activate another listening turn or implicitly route the next utterance to that app
 
-Example: *"Computer, Microcore, log weight 220 pounds"* — SilentPulse routes "log weight 220 pounds" to the Microcore health app, which logs the measurement and replies *"Logged weight at 220 pounds."*
+Example: *"Bubblegum" … "Microcore, log weight 220 pounds"* — SilentPulse routes "log weight 220 pounds" to the Microcore health app, which logs the measurement and replies *"Logged weight at 220 pounds."*
 
 Microcore requires voice-bridge protocol 2: `EXTRA_SESSION_ID` identifies each one-shot request, and a separate fresh `EXTRA_REPLY_NONCE` is echoed in the reply. Its internal protocol remains compatible, but SilentPulse does not continue companion conversations. Incomplete commands must be repeated as a new, complete wake-word command. The receiver requires the `com.silentpulse.messenger.permission.VOICE_COMMAND` permission (`signature|knownSigner`): each companion keeps its own release key and is pinned to that certificate (see `fdroid/README.md`). Older global-broadcast Microcore bridges are rejected before private commands are sent. Grafium's existing package-scoped protocol uses a fresh nonce in `EXTRA_SESSION_ID`; its signed manifest supplies local command-help text instead of accepting unauthenticated legacy schema replies.
 
@@ -172,7 +172,7 @@ Qualified city weather additionally checks country and state/region, so a Louisi
 
 Add **SilentPulse Stocks** from the widget picker. Enter Yahoo Finance symbols in your preferred order (for example `AAPL, MSFT, ^DJI, GC=F, BTC-USD`), choose a layout and save. Each widget has an independent watchlist, background, text color and refresh interval.
 
-The bottom bar's **More** menu includes **Stocks**, beside the other app features. It lists installed stock widgets and opens the settings for the selected instance, with a shortcut to **Settings backup**. If there are no stock widgets, it explains how to add one; remembered watchlists and imported presets are not erased. Returning to the page refreshes the widget list, and a removed widget cannot be accidentally edited.
+**Stocks** is on the bottom bar by default, or in its **⋯** menu if you remove it in **Settings → Bottom menu**. It lists installed stock widgets and opens the settings for the selected instance, with a shortcut to **Settings backup**. If there are no stock widgets, it explains how to add one; remembered watchlists and imported presets are not erased. Returning to the page refreshes the widget list, and a removed widget cannot be accidentally edited.
 
 - **Compact:** one line per symbol with price/currency and signed daily absolute/percentage change. Positive changes are green, negative changes red, and unchanged or unknown changes neutral.
 - **Dense:** larger 14sp base text in tighter, borderless rows showing ticker, price and signed percentage change. Enable **Two columns** to put two stocks on each row; hiding currency labels allows two columns at narrower sizes. Large fonts or narrow widgets fall back to one column. Cached quotes are marked with `*`.

@@ -14,8 +14,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.io.File
 
-class PendingImport(val uri: Uri, val count: Int)
+class PendingImport(val file: File, val count: Int)
 
 data class AddressBookState(
     val contacts: List<ContactSummary>? = null,
@@ -45,36 +46,66 @@ class AddressBookViewModel(private val context: Context) : ViewModel() {
     }
 
     fun inspect(uri: Uri) = run(R.string.address_book_import_failed) {
-        val count = withContext(Dispatchers.IO) { transfer.count(uri) }
-        if (count == 0) update { copy(message = context.getString(R.string.address_book_import_empty)) }
-        else update { copy(pendingImport = PendingImport(uri, count)) }
+        discardImport()
+        val file = withContext(Dispatchers.IO) { transfer.snapshot(uri) }
+        var kept = false
+        try {
+            val count = withContext(Dispatchers.IO) { transfer.count(file) }
+            if (count == 0) update { copy(message = context.getString(R.string.address_book_import_empty)) }
+            else {
+                update { copy(pendingImport = PendingImport(file, count)) }
+                kept = true
+            }
+        } finally {
+            if (!kept) file.delete()
+        }
     }
 
-    fun cancelImport() = update { copy(pendingImport = null) }
+    fun cancelImport() = discardImport()
+
+    private fun discardImport() {
+        state.value?.pendingImport?.file?.delete()
+        update { copy(pendingImport = null) }
+    }
+
+    override fun onCleared() {
+        state.value?.pendingImport?.file?.delete()
+    }
 
     fun confirmImport(onStored: () -> Unit) {
         val pending = state.value?.pendingImport ?: return
-        cancelImport()
+        update { copy(pendingImport = null) }
         run(R.string.address_book_import_failed) {
-            val result = withContext(NonCancellable + Dispatchers.IO) { transfer.import(pending.uri) }
+            val result = withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    transfer.import(pending.file)
+                } finally {
+                    pending.file.delete()
+                }
+            }
             if (result.added > 0) onStored()
             search()
             update {
                 copy(message = context.getString(
                     if (result.failed > 0) R.string.address_book_imported_partly else R.string.address_book_imported,
                     result.added, result.skipped, result.failed
-                ))
+                ) + photosMissing(result.photosMissing))
             }
         }
     }
 
     fun export(uri: Uri) = run(R.string.address_book_export_failed) {
-        val count = withContext(NonCancellable + Dispatchers.IO) { transfer.export(uri) }
+        val result = withContext(NonCancellable + Dispatchers.IO) { transfer.export(uri) }
+        val count = result.written
         update {
             copy(message = if (count == 0) context.getString(R.string.address_book_export_empty)
-            else context.resources.getQuantityString(R.plurals.address_book_exported, count, count))
+            else context.resources.getQuantityString(R.plurals.address_book_exported, count, count) +
+                photosMissing(result.photosMissing))
         }
     }
+
+    private fun photosMissing(count: Int) =
+        if (count == 0) "" else "\n" + context.getString(R.string.address_book_photos_missing, count)
 
     fun messageShown() = update { copy(message = null) }
 
@@ -89,6 +120,8 @@ class AddressBookViewModel(private val context: Context) : ViewModel() {
             } catch (e: Exception) {
                 // The message could contain contact details, so record only the kind of failure.
                 Timber.w("Contacts file operation failed: ${e.javaClass.simpleName}")
+                update { copy(message = context.getString(failure)) }
+            } catch (_: OutOfMemoryError) {
                 update { copy(message = context.getString(failure)) }
             } finally {
                 update { copy(busy = false) }

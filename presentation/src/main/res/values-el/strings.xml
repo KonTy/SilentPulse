@@ -34,7 +34,6 @@
     <string name="menu_info">Λεπτομέρειες</string>
     <string name="menu_save">Αποθήκευση στη συλλογή</string>
     <string name="menu_share">Κοινή χρήση</string>
-    <string name="main_drawer_open_cd">Άνοιγμα πλαισίου πλοήγησης</string>
     <string name="main_title_selected">Επιλεγμένα: %d</string>
     <string name="main_menu_clear">Εκκαθάριση</string>
     <string name="main_menu_archive">Αρχειοθέτηση</string>

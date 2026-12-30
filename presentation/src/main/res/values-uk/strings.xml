@@ -34,7 +34,6 @@
     <string name="menu_info">Деталі</string>
     <string name="menu_save">Зберегти в галереї</string>
     <string name="menu_share">Поділитися</string>
-    <string name="main_drawer_open_cd">Відкрити панель навігації</string>
     <string name="main_title_selected">Обрано: %d</string>
     <string name="main_menu_clear">Очистити</string>
     <string name="main_menu_archive">Архівувати</string>
