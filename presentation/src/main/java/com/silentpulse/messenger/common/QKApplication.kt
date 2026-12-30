@@ -25,6 +25,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.silentpulse.messenger.BuildConfig
+import com.silentpulse.messenger.common.util.CrashReports
 import com.silentpulse.messenger.common.util.FileLoggingTree
 import com.silentpulse.messenger.common.util.MetadataDebugTree
 import com.silentpulse.messenger.common.util.StartupCacheGuard
@@ -135,10 +136,15 @@ class QKApplication : Application(), HasAndroidInjector {
             stateDir = File(noBackupFilesDir, "startup-guard"),
             cacheDirs = listOf(cacheDir, codeCacheDir)
         )
-        val recovered = guard.onProcessStart()
+        val reports = CrashReports(File(getExternalFilesDir(null) ?: noBackupFilesDir, "crash-reports"), BuildConfig.VERSION_NAME)
+        val lastExit = CrashReports.lastExit(this)
+        val recovered = guard.onProcessStart(lastExit?.crashed) { wiped ->
+            reports.recordRecovery(System.currentTimeMillis(), lastExit, wiped)
+        }
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             guard.recordCrash()
+            reports.recordException(System.currentTimeMillis(), thread.name, throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
         Handler(Looper.getMainLooper()).postDelayed({ guard.markHealthy() }, STARTUP_HEALTHY_DELAY_MS)

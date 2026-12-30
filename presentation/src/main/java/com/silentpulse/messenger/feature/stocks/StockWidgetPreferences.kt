@@ -73,6 +73,13 @@ class StockWidgetPreferences(private val preferences: SharedPreferences) {
             .putString(REMEMBERED_WATCHLIST, StockWatchlist.format(StockWatchlist.effectiveGroups(settings))).apply()
     }
 
+    /** Gives a widget without usable settings the last used watchlist, so that it never stays empty. */
+    fun ensureConfigured(id: Int) {
+        if (load(id) != null) return
+        val groups = StockWatchlist.parse(rememberedWatchlist().ifEmpty { StockWatchlist.DEFAULT })!!
+        save(id, StockWidgetSettings(symbols = StockWatchlist.symbols(groups), groups = groups))
+    }
+
     fun updateAppearance(id: Int, appearance: StockWidgetAppearance): Boolean {
         require(id > 0)
         val current = load(id) ?: return false

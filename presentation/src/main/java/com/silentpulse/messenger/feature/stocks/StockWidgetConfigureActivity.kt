@@ -55,9 +55,11 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
             reportInvalidWidget()
             return
         }
-        // Back, Cancel or a failed verification still places the widget; unsaved it shows "No stocks saved".
+        // Back, Cancel or a failed verification still places the widget, with the last used watchlist.
         placeWidget()
+        StockWidgetPreferences(this).ensureConfigured(widgetId)
         StockWidgetProvider.updateWidget(this, widgetId)
+        StockWidgetWorker.requestRefresh(this)
         setContentView(R.layout.stock_widget_configure_activity)
         binding = StockWidgetConfigureActivityBinding.bind(findViewById(R.id.stock_configure_root))
         title = getString(R.string.stock_configure_title)
@@ -262,10 +264,16 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
 
     private fun verifyAndSave(groups: List<StockGroup>) {
         binding.stockSymbols.error = null
-        setVerifying(true)
         val symbols = StockWatchlist.symbols(groups)
+        val saved = StockWidgetPreferences(this).load(widgetId)?.symbols.orEmpty()
+        if (saved.containsAll(symbols)) {
+            // Nothing new to verify, so this also works offline
+            save(groups, emptyMap(), emptySet())
+            return
+        }
+        setVerifying(true)
         val cache = StockQuoteCache(this)
-        val existing = StockWidgetPreferences(this).load(widgetId)?.symbols.orEmpty()
+        val existing = saved
             .mapNotNull { symbol -> cache.load(symbol).quote?.let { symbol to it } }.toMap()
         lifecycleScope.launch {
             try {
@@ -304,9 +312,7 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
                     reportInvalidWidget()
                     return@launch
                 }
-                val configured = StockWidgetPreferences(this@StockWidgetConfigureActivity).load(widgetId) != null
-                when (StockWidgetConfigureFlow.onVerificationFailure(failure, configured)) {
-                    StockVerificationFailureAction.ADD_EMPTY -> offerEmptyWidget()
+                when (StockWidgetConfigureFlow.onVerificationFailure(failure)) {
                     StockVerificationFailureAction.KEEP_EXISTING -> reportUnchanged()
                     StockVerificationFailureAction.REJECT_TICKER -> rejectTicker(failure.symbol)
                 }
@@ -314,17 +320,6 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
                 setVerifying(false)
             }
         }
-    }
-
-    /** Offline or a provider outage must not stop the widget from being placed. */
-    private fun offerEmptyWidget() {
-        binding.stockValidation.text = getString(R.string.stock_offline_title)
-        verificationDialog = AlertDialog.Builder(this)
-            .setTitle(R.string.stock_offline_title)
-            .setMessage(R.string.stock_offline_message)
-            .setNegativeButton(R.string.stock_keep_editing, null)
-            .setPositiveButton(R.string.stock_add_empty) { _, _ -> finish() }
-            .show()
     }
 
     private fun reportUnchanged() {

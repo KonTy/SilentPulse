@@ -45,16 +45,15 @@ class VoiceAssistantTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val nowEnabled = !WidgetPrefs.isVoiceAstEnabled(this)
+        if (nowEnabled && !VoiceServices.hasMicrophone(this)) {
+            VoiceServices.explainMissingMicrophone(this)
+            return
+        }
         WidgetPrefs.setVoiceAst(this, nowEnabled)
         Timber.d("VoiceAstTile: toggled → $nowEnabled")
 
-        val svc = Intent(this, VoiceAssistantService::class.java)
-        if (nowEnabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc)
-            else startService(svc)
-        } else {
-            stopService(svc)
-        }
+        if (nowEnabled) VoiceServices.start(this, VoiceAssistantService::class.java)
+        else VoiceServices.stop(this, VoiceAssistantService::class.java)
 
         WidgetPrefs.broadcastStateChanged(this)
         DriveModeWidgetProvider.refreshAll(this)

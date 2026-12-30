@@ -17,7 +17,11 @@ import java.util.Date
 
 class StockWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { updateWidget(context, it) }
+        val preferences = StockWidgetPreferences(context)
+        ids.forEach {
+            preferences.ensureConfigured(it)
+            updateWidget(context, it)
+        }
         if (ids.isNotEmpty()) StockWidgetWorker.requestRefresh(context)
     }
 

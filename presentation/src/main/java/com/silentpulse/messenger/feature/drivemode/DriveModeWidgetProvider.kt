@@ -1,6 +1,5 @@
 package com.silentpulse.messenger.feature.drivemode
 
-import android.app.ActivityManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -9,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -95,8 +93,12 @@ class DriveModeWidgetProvider : AppWidgetProvider() {
     // ── Action handlers ───────────────────────────────────────────────────────
 
     private fun handleToggleNotifReader(context: Context) {
-        val isCurrentlyRunning = isServiceRunning(context, DriveModeMicService::class.java)
+        val isCurrentlyRunning = VoiceServices.isRunning(context, DriveModeMicService::class.java)
         val nowEnabled = !isCurrentlyRunning
+        if (nowEnabled && !VoiceServices.hasMicrophone(context)) {
+            VoiceServices.explainMissingMicrophone(context)
+            return
+        }
         WidgetPrefs.setNotifReader(context, nowEnabled)
         Timber.d("DriveModeWidget: notif reader → $nowEnabled (was running=$isCurrentlyRunning)")
         if (nowEnabled) {
@@ -122,17 +124,19 @@ class DriveModeWidgetProvider : AppWidgetProvider() {
         // The pref can be stale when the service was killed by the system
         // (e.g. low memory), meaning one tap would "toggle to off" an already-
         // stopped service — appearing to do nothing — requiring a second tap.
-        val isCurrentlyRunning = isServiceRunning(context, VoiceAssistantService::class.java)
+        val isCurrentlyRunning = VoiceServices.isRunning(context, VoiceAssistantService::class.java)
         val nowEnabled = !isCurrentlyRunning
+        if (nowEnabled && !VoiceServices.hasMicrophone(context)) {
+            VoiceServices.explainMissingMicrophone(context)
+            return
+        }
         WidgetPrefs.setVoiceAst(context, nowEnabled)
         Timber.d("DriveModeWidget: voice ast → $nowEnabled (was running=$isCurrentlyRunning)")
-        val svc = Intent(context, VoiceAssistantService::class.java)
         if (nowEnabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(svc)
-            else context.startService(svc)
+            VoiceServices.start(context, VoiceAssistantService::class.java)
             speakOnce(context, "Voice assistant on.")
         } else {
-            context.stopService(svc)
+            VoiceServices.stop(context, VoiceAssistantService::class.java)
             speakOnce(context, "Voice assistant off.")
         }
         notifyAndRefresh(context)
@@ -153,21 +157,6 @@ class DriveModeWidgetProvider : AppWidgetProvider() {
         refreshAll(context)
     }
 
-    /**
-     * Returns true if [serviceClass] has a running foreground service in this
-     * package's process.  Using ActivityManager is the most reliable check —
-     * prefs can be stale after a SIGKILL (e.g. adb install).
-     *
-     * ActivityManager.getRunningServices() is deprecated at API 26 but still
-     * works for checking the caller's own services on all Android versions.
-     */
-    @Suppress("DEPRECATION")
-    private fun isServiceRunning(context: Context, serviceClass: Class<*>): Boolean {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        return am.getRunningServices(Int.MAX_VALUE)
-            .any { it.service.className == serviceClass.name }
-    }
-
     // ── Rendering ─────────────────────────────────────────────────────────────
 
     private fun updateWidget(
@@ -177,8 +166,8 @@ class DriveModeWidgetProvider : AppWidgetProvider() {
     ) {
         // Always derive state from process reality, not from prefs that may be
         // stale after a force-kill (e.g. adb install doesn't call onDestroy).
-        val notifOn = isServiceRunning(context, DriveModeMicService::class.java)
-        val voiceOn = isServiceRunning(context, VoiceAssistantService::class.java)
+        val notifOn = VoiceServices.isRunning(context, DriveModeMicService::class.java)
+        val voiceOn = VoiceServices.isRunning(context, VoiceAssistantService::class.java)
         // Correct the notif-reader pref if stale (safe — not observed reactively by any component).
         // Do NOT correct the voiceAst pref here: it is bound to a reactive SharedPreference
         // observable in AssistantPresenter. Writing false would cascade through AssistantController's

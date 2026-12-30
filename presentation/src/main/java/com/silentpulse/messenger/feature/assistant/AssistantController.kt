@@ -16,6 +16,7 @@ import com.jakewharton.rxbinding2.view.clicks
 import com.jakewharton.rxbinding2.widget.checkedChanges
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.feature.drivemode.DriveModeWidgetProvider
+import com.silentpulse.messenger.feature.drivemode.VoiceServices
 import com.silentpulse.messenger.feature.drivemode.WidgetPrefs
 import com.silentpulse.messenger.feature.drivemode.SpeechFailure
 import com.silentpulse.messenger.common.base.QkController
@@ -109,11 +110,7 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
                         return@subscribe
                     }
                     prefs.driveModeWakeWordEnabled.set(true)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        context.startForegroundService(Intent(context, VoiceAssistantService::class.java))
-                    } else {
-                        context.startService(Intent(context, VoiceAssistantService::class.java))
-                    }
+                    VoiceServices.start(context, VoiceAssistantService::class.java)
                 } else {
                     prefs.driveModeWakeWordEnabled.set(false)
                     context.stopService(Intent(context, VoiceAssistantService::class.java))
@@ -523,14 +520,8 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
         if (view != null) currentKeywordSummary.text = "Current word: $word"
 
         // Restart the service if it’s running so it picks up the new word
-        val svc = Intent(context, VoiceAssistantService::class.java)
-        context.stopService(svc)
-        if (prefs.driveModeWakeWordEnabled.get()) {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
-                context.startForegroundService(svc)
-            else
-                context.startService(svc)
-        }
+        VoiceServices.stop(context, VoiceAssistantService::class.java)
+        if (prefs.driveModeWakeWordEnabled.get()) VoiceServices.start(context, VoiceAssistantService::class.java)
         Toast.makeText(context, "Trigger word set to ‘$word’", Toast.LENGTH_SHORT).show()
     }
     // ── Voice assistant prerequisites check ────────────────────────────────

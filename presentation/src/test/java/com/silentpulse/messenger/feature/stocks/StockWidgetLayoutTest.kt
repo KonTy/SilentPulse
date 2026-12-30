@@ -24,7 +24,7 @@ class StockWidgetLayoutTest {
         val provider = xml("res/xml/stock_widget_info.xml")
         assertEquals("horizontal|vertical", provider.android("resizeMode"))
         assertEquals("0", provider.android("updatePeriodMillis"))
-        assertEquals("reconfigurable", provider.android("widgetFeatures"))
+        assertEquals("reconfigurable|configuration_optional", provider.android("widgetFeatures"))
         assertEquals("4", provider.android("targetCellWidth"))
         assertEquals("2", provider.android("targetCellHeight"))
         val layout = xml("res/layout/stock_widget.xml")

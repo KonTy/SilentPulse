@@ -10,7 +10,8 @@ import java.io.File
  * Each process start counts as unfinished until [markHealthy] runs. The caches are wiped
  * at the next start after a recorded uncaught exception, or after [maxUnfinishedStarts]
  * consecutive unfinished starts (native crashes can't be caught, so they show up only as
- * unfinished starts). Pending MMS transfer files are kept because deleting them loses messages.
+ * unfinished starts). Android 11+ reports how the app last stopped, which replaces that guess:
+ * the system often ends a healthy app in the background within seconds. Pending MMS transfer files are kept because deleting them loses messages.
  */
 class StartupCacheGuard(
     stateDir: File,
@@ -21,18 +22,26 @@ class StartupCacheGuard(
     private val unfinishedFile = File(this.stateDir, "unfinished_starts")
     private val crashFile = File(this.stateDir, "crashed")
 
-    /** Call first thing in Application.onCreate. Returns true if the caches were wiped. */
-    fun onProcessStart(): Boolean {
+    /**
+     * Call first thing in Application.onCreate. Returns true if the caches were wiped.
+     *
+     * @param lastExitCrashed how the previous process ended, or null if Android can't tell
+     * @param beforeWipe called with everything that is about to be deleted
+     */
+    fun onProcessStart(lastExitCrashed: Boolean? = null, beforeWipe: (List<File>) -> Unit = {}): Boolean {
         val unfinished = unfinishedFile.takeIf { it.isFile }
             ?.let { runCatching { it.readText().trim().toInt() }.getOrNull() }
             ?.coerceAtLeast(0)
             ?: 0
-        val recover = crashFile.exists() || unfinished >= maxUnfinishedStarts
+        val recover = crashFile.exists() || (lastExitCrashed ?: (unfinished >= maxUnfinishedStarts))
         if (recover) {
+            runCatching {
+                beforeWipe(cacheDirs.flatMap { dir -> dir.walkTopDown().filter { it.isFile && !isPendingMmsFile(it) }.toList() })
+            }
             cacheDirs.forEach(::clearContents)
             crashFile.delete()
         }
-        writeUnfinished(if (recover) 1 else unfinished + 1)
+        writeUnfinished(if (recover || lastExitCrashed == false) 1 else unfinished + 1)
         return recover
     }
 

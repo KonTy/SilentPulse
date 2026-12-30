@@ -45,6 +45,10 @@ class NotifReaderTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val nowEnabled = !WidgetPrefs.isNotifReaderEnabled(this)
+        if (nowEnabled && !VoiceServices.hasMicrophone(this)) {
+            VoiceServices.explainMissingMicrophone(this)
+            return
+        }
         WidgetPrefs.setNotifReader(this, nowEnabled)
         Timber.d("NotifReaderTile: toggled → $nowEnabled")
 

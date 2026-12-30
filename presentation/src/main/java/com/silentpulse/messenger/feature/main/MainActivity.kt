@@ -56,6 +56,7 @@ import com.silentpulse.messenger.common.util.extensions.setBackgroundTint
 import com.silentpulse.messenger.common.util.extensions.setTint
 import com.silentpulse.messenger.common.util.extensions.setVisible
 import com.silentpulse.messenger.feature.assistant.VoiceAssistantService
+import com.silentpulse.messenger.feature.drivemode.VoiceServices
 import com.silentpulse.messenger.feature.blocking.BlockingDialog
 import com.silentpulse.messenger.feature.changelog.ChangelogDialog
 import com.silentpulse.messenger.feature.conversations.ConversationItemTouchCallback
@@ -503,22 +504,10 @@ class MainActivity : QkThemedActivity(), MainView {
         val prefs = getSharedPreferences("${packageName}_preferences", MODE_PRIVATE)
         val wakeWordOn = prefs.getBoolean("drive_mode_wake_word", false)
         if (!wakeWordOn) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) return
         // Only start if not already running — avoids re-posting the notification
         // every time MainActivity resumes
-        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
-        @Suppress("DEPRECATION")
-        val alreadyRunning = am.getRunningServices(Int.MAX_VALUE).any {
-            it.service.className == VoiceAssistantService::class.java.name
-        }
-        if (alreadyRunning) return
-        val intent = Intent(this, VoiceAssistantService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
+        if (VoiceServices.isRunning(this, VoiceAssistantService::class.java)) return
+        VoiceServices.start(this, VoiceAssistantService::class.java)
     }
 
 

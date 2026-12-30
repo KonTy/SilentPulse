@@ -1,9 +1,11 @@
 package com.silentpulse.messenger.feature.assistant
 
+import android.Manifest
 import android.content.Intent
 import android.view.View
 import android.widget.LinearLayout
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.app.ActivityCompat
 import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jakewharton.rxbinding2.widget.checkedChanges
@@ -12,6 +14,7 @@ import com.silentpulse.messenger.common.base.QkController
 import com.silentpulse.messenger.common.base.QkViewContract
 import com.silentpulse.messenger.feature.drivemode.DriveModeMicService
 import com.silentpulse.messenger.feature.drivemode.DriveModeWidgetProvider
+import com.silentpulse.messenger.feature.drivemode.VoiceServices
 import com.silentpulse.messenger.feature.drivemode.WidgetPrefs
 import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.util.Preferences
@@ -34,6 +37,10 @@ class NotificationReaderController :
     private val readAllSwitch: SwitchCompat get() = rootView!!.findViewById(R.id.readAllSwitch)
     private val readSmsRow: LinearLayout    get() = rootView!!.findViewById(R.id.readSmsRow)
     private val readSmsSwitch: SwitchCompat get() = rootView!!.findViewById(R.id.readSmsSwitch)
+
+    private companion object {
+        const val REQUEST_MICROPHONE = 445
+    }
 
     @Inject override lateinit var presenter: NotificationReaderPresenter
     @Inject lateinit var prefs: Preferences
@@ -61,6 +68,13 @@ class NotificationReaderController :
             .skipInitialValue()
             .autoDispose(scope())
             .subscribe { checked ->
+                if (checked && !VoiceServices.hasMicrophone(requireContext())) {
+                    activity?.let {
+                        ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
+                    }
+                    enableSwitch.isChecked = false
+                    return@subscribe
+                }
                 prefs.driveModeEnabled.set(checked)
                 readAllRow.isVisible = checked
                 readSmsRow.isVisible = checked

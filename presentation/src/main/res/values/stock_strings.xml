@@ -50,10 +50,7 @@
     <string name="stock_verify_failed">The quote service does not know %1$s or returned no valid quote for it. Check the ticker. Ticker and group-content edits have not been saved.</string>
     <string name="stock_save_confirmed">Save watchlist</string>
     <string name="stock_offline_title">Can\'t reach the quote service</string>
-    <string name="stock_offline_message">There is no internet connection, SilentPulse isn\'t allowed to use it, or the quote service didn\'t answer, so no stocks were saved. The widget is added and shows \"No stocks saved\". Tap it to add stocks when you\'re online.</string>
     <string name="stock_offline_unchanged">There is no internet connection, SilentPulse isn\'t allowed to use it, or the quote service didn\'t answer. Your saved watchlist wasn\'t changed. Try again when you\'re online.</string>
-    <string name="stock_add_empty">Add widget</string>
-    <string name="stock_keep_editing">Keep editing</string>
     <string name="stock_unknown_title">Unknown ticker</string>
     <string name="stock_asset_gold">Gold futures</string>
     <string name="stock_asset_sp500">S&amp;P 500 index</string>

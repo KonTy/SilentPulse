@@ -73,4 +73,39 @@ class StartupCacheGuardTest {
         assertFalse(guard().onProcessStart())
         assertEquals("1", File(stateDir, "unfinished_starts").readText())
     }
+
+    @Test
+    fun `starts that the system ended early do not wipe the cache`() {
+        val corrupt = seedCorruptCache()
+
+        repeat(5) { assertFalse(guard().onProcessStart(lastExitCrashed = false)) }
+        corrupt.forEach { assertTrue(it.exists()) }
+    }
+
+    @Test
+    fun `a native crash wipes the cache at the next start and reports what was in it`() {
+        val corrupt = seedCorruptCache()
+        File(cacheDir, "send.123.dat").writeText("pdu")
+        var reported = emptyList<File>()
+
+        assertTrue(guard().onProcessStart(lastExitCrashed = true) { reported = it })
+
+        assertEquals(corrupt.toSet(), reported.toSet())
+        corrupt.forEach { assertFalse(it.exists()) }
+    }
+
+    @Test
+    fun `crash reports name the code but not the message text, and only the latest are kept`() {
+        val dir = File(tmp.root, "reports")
+        val reports = CrashReports(dir, "1.0")
+        (100L until 130L).forEach {
+            reports.recordException(it, "main", IllegalStateException("private text", RuntimeException("secret")))
+        }
+
+        assertEquals(12, dir.listFiles()!!.size)
+        val report = File(dir, "129-exception.txt").readText()
+        assertTrue(report.contains("java.lang.IllegalStateException"))
+        assertTrue(report.contains("StartupCacheGuardTest"))
+        assertFalse(report.contains("private text") || report.contains("secret"))
+    }
 }

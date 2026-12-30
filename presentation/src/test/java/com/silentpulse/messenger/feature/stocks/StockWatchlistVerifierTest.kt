@@ -74,17 +74,19 @@ class StockWatchlistVerifierTest {
     }
 
     @Test
-    fun `first-run widget added offline is placed with no stocks saved`() {
+    fun `a new widget shows the default watchlist, or the last used one, even offline`() {
         val store = StockTestStore()
-        val groups = StockWatchlist.parse(StockWatchlist.DEFAULT)!!
-        val failure = assertThrows(StockVerificationException::class.java) {
-            StockWatchlistVerifier { throw UnknownHostException() }.verify(StockWatchlist.symbols(groups))
-        }
-        assertEquals(StockVerificationFailureAction.ADD_EMPTY,
-            StockWidgetConfigureFlow.onVerificationFailure(failure, configured = store.widgets.load(7) != null))
-        assertNull(store.widgets.load(7))
-        assertEquals(StockWidgetStatus.NO_STOCKS, StockWidgetDisplay.status(false, emptyList(), online = false))
-        assertFalse(StockWidgetWorker.shouldAwaitNetwork(online = false, entries = emptyList()))
+        store.widgets.ensureConfigured(7)
+        val settings = store.widgets.load(7)!!
+        assertEquals(StockWatchlist.symbols(StockWatchlist.parse(StockWatchlist.DEFAULT)!!), settings.symbols)
+        assertEquals(StockWidgetStatus.WAITING_FOR_NETWORK,
+            StockWidgetDisplay.status(true, settings.symbols.map(store.cache::load), online = false))
+
+        store.widgets.save(7, StockWidgetSettings(listOf("TSLA"), dense = true))
+        store.widgets.ensureConfigured(7)
+        store.widgets.ensureConfigured(8)
+        assertTrue(store.widgets.load(7)!!.dense)
+        assertEquals(listOf("TSLA"), store.widgets.load(8)!!.symbols)
     }
 
     @Test
@@ -98,11 +100,9 @@ class StockWatchlistVerifierTest {
         val offline = StockVerificationException("AAPL", UnknownHostException(), retryable = true)
         val unknown = StockVerificationException("NOPE", StockHttpStatusException(404), retryable = false)
         assertEquals(StockVerificationFailureAction.KEEP_EXISTING,
-            StockWidgetConfigureFlow.onVerificationFailure(offline, configured = true))
+            StockWidgetConfigureFlow.onVerificationFailure(offline))
         assertEquals(StockVerificationFailureAction.REJECT_TICKER,
-            StockWidgetConfigureFlow.onVerificationFailure(unknown, configured = false))
-        assertEquals(StockVerificationFailureAction.REJECT_TICKER,
-            StockWidgetConfigureFlow.onVerificationFailure(unknown, configured = true))
+            StockWidgetConfigureFlow.onVerificationFailure(unknown))
     }
 
     @Test

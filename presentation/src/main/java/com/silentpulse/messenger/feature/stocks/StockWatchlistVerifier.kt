@@ -50,18 +50,15 @@ class StockWatchlistVerifier(private val fetch: (String) -> StockQuote) {
     }
 }
 
-enum class StockVerificationFailureAction { ADD_EMPTY, KEEP_EXISTING, REJECT_TICKER }
+enum class StockVerificationFailureAction { KEEP_EXISTING, REJECT_TICKER }
 
 /**
- * Adding the widget never depends on the network: the configure screen places it from the start and an
- * unreachable quote service leaves a new widget with no stocks saved, or an existing watchlist unchanged.
+ * Adding the widget never depends on the network: the configure screen places it from the start with the
+ * last used watchlist, and an unreachable quote service leaves that watchlist unchanged.
  */
 object StockWidgetConfigureFlow {
     fun placesWidgetOnExit(ownWidget: Boolean): Boolean = ownWidget
 
-    fun onVerificationFailure(failure: StockVerificationException, configured: Boolean) = when {
-        !failure.retryable -> StockVerificationFailureAction.REJECT_TICKER
-        configured -> StockVerificationFailureAction.KEEP_EXISTING
-        else -> StockVerificationFailureAction.ADD_EMPTY
-    }
+    fun onVerificationFailure(failure: StockVerificationException) =
+        if (failure.retryable) StockVerificationFailureAction.KEEP_EXISTING else StockVerificationFailureAction.REJECT_TICKER
 }

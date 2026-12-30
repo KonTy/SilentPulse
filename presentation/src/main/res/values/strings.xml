@@ -704,6 +704,7 @@
     <string name="drive_mode_widget_desc">SilentPulse: Notification Reader, Next notification, Voice Assistant</string>
 
     <!-- Quick Settings tile labels -->
+    <string name="voice_microphone_missing">SilentPulse needs microphone access. Allow it in the app\'s permissions.</string>
     <string name="tile_notif_reader">Notif Reader</string>
     <string name="title_notification_reader">Notification Reader</string>
     <string name="tile_voice_ast">Voice Asst</string>
