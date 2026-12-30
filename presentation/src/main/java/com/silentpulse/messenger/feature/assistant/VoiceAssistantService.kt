@@ -733,7 +733,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                     cancelCompanionInteraction()
                     refreshAssistantNotification()
                     SpeechFailure.show(this@VoiceAssistantService, errorCode)
-                    speak(SpeechFailure.message(errorCode))
+                    speak(SpeechFailure.message(errorCode)) {
+                        // A button's one command: do not stay behind with the wake word off.
+                        if (!WidgetPrefs.isVoiceAstEnabled(this)) resumeWakeWord()
+                    }
                 }
             }
         )
