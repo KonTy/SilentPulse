@@ -38,6 +38,7 @@ class TimeHandler {
             RegexOption.IGNORE_CASE
         )
 
+        private val CLOCK_IN_PATTERN = Regex("\\btime (?:is it |it is |zone )?(?:right now |now )?in ")
         private val TIME_IN_PATTERN = Regex(
             "^time\\s+in\\s+(.+)",
             RegexOption.IGNORE_CASE
@@ -347,7 +348,7 @@ class TimeHandler {
         return TIME_PATTERN.containsMatchIn(c) ||
                TIME_IN_PATTERN.containsMatchIn(c) ||
                c.startsWith("what time") ||
-               (c.contains("time") && c.contains(" in "))
+               CLOCK_IN_PATTERN.containsMatchIn(c)
     }
 
     fun getTimeResponse(command: String): String {

@@ -816,6 +816,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         // App-directed journal/health text must be handled before weather/search
         // handlers, even when the approved companion is missing or outdated.
         if (routeCompanionCommand(command, c)) return
+        // The rest of the sentence may contain words that belong to other commands
+        WebQuestion.addressed(command)?.let { return handleWebRequest(it) }
         // ── 2. Built-in: time queries ──────────────────────────────────
         if (timeHandler.isTimeCommand(c)) {
             Log.d(TAG, "Time command detected")
@@ -947,8 +949,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             speak(text) { resumeWakeWord() }
             return
         }
+        // "How do I start a garden" opens no app, but "can you open maps" does
+        val isQuestion = WebQuestion.looksLikeQuestion(command) && !Regex("^(?:can|could|would|will) you ").containsMatchIn(c)
         // ── 3. Built-in: help ────────────────────────────────────────────────
-        if (c.contains("what can you do") || c.contains("help") || c.contains("available commands")) {
+        if (c.contains("what can you do") || c.contains("available commands") || (c.contains("help") && !isQuestion)) {
             commandRouter.refreshApps()
             val names = commandRouter.getAppNames()
             val appList = if (names.isNotEmpty()) {
@@ -960,7 +964,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             return
         }
         // ── 4a. Built-in: "close <app>" / "quit <app>" / "kill <app>" ──────────
-        if (c.contains("close ") || c.contains("quit ") || c.contains("kill ")) {
+        if (!isQuestion && (c.contains("close ") || c.contains("quit ") || c.contains("kill "))) {
             val appName = c
                 .replace(Regex("^.*(close|quit|kill)\\s+"), "")
                 .trim()
@@ -970,7 +974,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             }
         }
         // ── 4. Built-in: "open <app>" / "launch <app>" ───────────────────────
-        if (c.contains("open ") || c.contains("launch ") || c.contains("start ")) {
+        if (!isQuestion && (c.contains("open ") || c.contains("launch ") || c.contains("start "))) {
             val appName = c
                 .replace(Regex("^.*(open|launch|start)\\s+"), "")
                 .trim()
@@ -1023,85 +1027,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             return
         }
         // ── 7. General knowledge queries ──────────────────────────────────────
-        // "bing clear / delete cookies / reset / new session" → wipe Bing session
-        val bingClearKeywords = listOf("clear", "delete", "reset", "new session", "fresh", "erase")
-        val isBingClear = (c.startsWith("bing ") || c.startsWith("being ")) &&
-            bingClearKeywords.any { c.contains(it) }
-        if (isBingClear) {
-            Log.d(TAG, "Bing clear session command")
-            speak("Clearing Bing session.") {
-                webAiSearchScraper.clearBingSession(whileCurrentRun {
-                    speak("Bing session cleared. Say bing followed by your question to start fresh.") {
-                        resumeWakeWord()
-                    }
-                })
-            }
-            return
-        }
-        // "leo <query>" → route explicitly to Brave Leo conversation mode
-        val bingPrefix = when {
-            c.startsWith("bing ")  -> 5
-            c.startsWith("being ") -> 6
-            else                  -> -1
-        }
-        // "brave clear / delete / reset / new session" → wipe Leo session
-        val leoClearKeywords = listOf("clear", "delete", "reset", "new session", "fresh", "erase")
-        val isLeoClear = c.startsWith("brave ") && leoClearKeywords.any { c.contains(it) }
-        if (isLeoClear) {
-            Log.d(TAG, "Leo clear session command")
-            speak("Clearing Brave session.") {
-                webAiSearchScraper.clearLeoSession(whileCurrentRun {
-                    speak("Brave session cleared. Say brave followed by your question to start fresh.") {
-                        resumeWakeWord()
-                    }
-                })
-            }
-            return
-        }
-        val leoPrefix = if (c.startsWith("brave ")) 6 else -1
-        if (leoPrefix > 0) {
-            val leoQuery = command.drop(leoPrefix).trim()
-            if (leoQuery.isNotEmpty()) {
-                Log.d(TAG, "Leo query requested")
-                speak("Asking Brave.") {
-                    askWeb(leoQuery, WebAiSearchScraper.Source.LEO) {
-                        speak("Brave didn't have an answer. Try rephrasing or say brave clear to start fresh.") {
-                            resumeWakeWord()
-                        }
-                    }
-                }
-                return
-            }
-        }
-        if (bingPrefix > 0) {
-            val bingQuery = command.drop(bingPrefix).trim()
-            if (bingQuery.isNotEmpty()) {
-                Log.d(TAG, "Bing query requested")
-                speak("Asking Bing.") {
-                    askWeb(bingQuery, WebAiSearchScraper.Source.BING) {
-                        speak("Bing has no answer. Asking Brave.") {
-                            askWeb(bingQuery, WebAiSearchScraper.Source.LEO) {
-                                if (braveSearchHandler.hasApiKey()) {
-                                    braveSearchHandler.search(bingQuery, whileCurrent { answer ->
-                                        speak(answer) { resumeWakeWord() }
-                                    })
-                                } else {
-                                    speak("I couldn't find an answer for that. Try rephrasing your question.") { resumeWakeWord() }
-                                }
-                            }
-                        }
-                    }
-                }
-                return
-            }
-        }
-        // Default general questions → Brave Search only (fast, no Bing fallback)
         // Anything that didn't match above — try Brave AI, fall back to DDG/Wikipedia
-        if (c.contains("?") || c.startsWith("what") || c.startsWith("who") ||
-            c.startsWith("where") || c.startsWith("when") || c.startsWith("why") ||
-            c.startsWith("how") || c.startsWith("is ") || c.startsWith("are ") ||
-            c.startsWith("does ") || c.startsWith("can ") || c.startsWith("tell me")
-        ) {
+        if (WebQuestion.looksLikeQuestion(command)) {
             Log.d(TAG, "General query — trying Brave AI")
             speak("Let me look that up.") {
                 askWeb(command, WebAiSearchScraper.Source.LEO) {
@@ -1627,5 +1554,48 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 AnswerCollector.End.PARTIAL -> speak("The rest of the answer didn't arrive.") { resumeWakeWord() }
             }
         })
+    }
+
+    private fun handleWebRequest(request: WebQuestion.Request) {
+        when (request) {
+            is WebQuestion.Request.Clear -> clearWebSession(request.source)
+            is WebQuestion.Request.Ask -> when (request.source) {
+                WebAiSearchScraper.Source.LEO -> askBrave(request.question)
+                WebAiSearchScraper.Source.BING -> askBing(request.question)
+            }
+        }
+    }
+
+    private fun clearWebSession(source: WebAiSearchScraper.Source) = when (source) {
+        WebAiSearchScraper.Source.LEO -> speak("Clearing Brave session.") {
+            webAiSearchScraper.clearLeoSession(whileCurrentRun {
+                speak("Brave session cleared. Say brave followed by your question to start fresh.") { resumeWakeWord() }
+            })
+        }
+        WebAiSearchScraper.Source.BING -> speak("Clearing Bing session.") {
+            webAiSearchScraper.clearBingSession(whileCurrentRun {
+                speak("Bing session cleared. Say bing followed by your question to start fresh.") { resumeWakeWord() }
+            })
+        }
+    }
+
+    private fun askBrave(question: String) = speak("Asking Brave.") {
+        askWeb(question, WebAiSearchScraper.Source.LEO) {
+            speak("Brave didn't have an answer. Try rephrasing or say brave clear to start fresh.") { resumeWakeWord() }
+        }
+    }
+
+    private fun askBing(question: String) = speak("Asking Bing.") {
+        askWeb(question, WebAiSearchScraper.Source.BING) {
+            speak("Bing has no answer. Asking Brave.") {
+                askWeb(question, WebAiSearchScraper.Source.LEO) {
+                    if (braveSearchHandler.hasApiKey()) {
+                        braveSearchHandler.search(question, whileCurrent { answer -> speak(answer) { resumeWakeWord() } })
+                    } else {
+                        speak("I couldn't find an answer for that. Try rephrasing your question.") { resumeWakeWord() }
+                    }
+                }
+            }
+        }
     }
 }

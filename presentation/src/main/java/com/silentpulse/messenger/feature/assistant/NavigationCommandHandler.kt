@@ -31,6 +31,11 @@ import com.silentpulse.messenger.feature.drivemode.SilentPulseNotificationListen
 class NavigationCommandHandler(private val context: Context) {
 
     companion object {
+        // Whole words, because "detailed" contains "eta" and "friend" contains "end"
+        private val STOP_VERB = Regex("\\b(?:stop|cancel|end)\\b")
+        private val NAV_WORD = Regex("\\b(?:nav|navigat\\w*|routes?|directions?|maps|osm|organic)\\b")
+        private val ETA_WORD = Regex("\\b(?:eta|e\\.? ?t\\.? ?a)\\b")
+
         private const val TAG = "NavCmd"
 
         /** Trigger phrases for navigation commands. */
@@ -138,9 +143,7 @@ class NavigationCommandHandler(private val context: Context) {
     /** @return true if command means "stop / cancel current navigation". */
     fun isStopNavigationCommand(command: String): Boolean {
         val c = command.lowercase()
-        val isStopVerb = c.contains("stop") || c.contains("cancel") || c.contains("end")
-        val isNavWord  = c.contains("nav") || c.contains("route") || c.contains("direction") || c.contains("maps") || c.contains("osm") || c.contains("organic")
-        return isStopVerb && isNavWord
+        return STOP_VERB.containsMatchIn(c) && NAV_WORD.containsMatchIn(c)
     }
 
     /**
@@ -237,7 +240,7 @@ class NavigationCommandHandler(private val context: Context) {
      */
     fun isEtaCommand(command: String): Boolean {
         val c = command.lowercase()
-        return c.contains("eta") ||
+        return ETA_WORD.containsMatchIn(c) ||
             c.contains("arrival time") ||
             c.contains("time of arrival") ||
             c.contains("time remaining") ||
