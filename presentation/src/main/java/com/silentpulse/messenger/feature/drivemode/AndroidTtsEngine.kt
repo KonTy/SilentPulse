@@ -43,7 +43,7 @@ class AndroidTtsEngine internal constructor(
         }
     }
     private var tts: TextToSpeech? = null
-    private data class Completion(val done: () -> Unit, val error: (String) -> Unit)
+    private data class Completion(val text: String, val done: () -> Unit, val error: (String) -> Unit)
     private val completionCallbacks = mutableMapOf<String, Completion>()
     private var utteranceId = 0
     private var initialized = false
@@ -86,6 +86,12 @@ class AndroidTtsEngine internal constructor(
         initialized = true
         val listenerStatus = engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                mainHandler.post {
+                    val text = completionCallbacks[utteranceId]?.text ?: return@post
+                    if (start in 0..end && end <= text.length) OwnSpeech.word(text.substring(start, end))
+                }
+            }
             override fun onDone(utteranceId: String?) {
                 mainHandler.post { completionCallbacks.remove(utteranceId)?.done?.invoke() }
             }
@@ -141,7 +147,7 @@ class AndroidTtsEngine internal constructor(
                 return@post
             }
             val id = "utterance_${utteranceId++}"
-            completionCallbacks[id] = Completion(onDone, onError)
+            completionCallbacks[id] = Completion(text, onDone, onError)
             val failure = OfflineTts.speak(engine, locale, text, TextToSpeech.QUEUE_ADD, null, id)
             failureReason = failure
             isReady = failure == null

@@ -109,6 +109,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     /** Changes whenever listening for a command ends, so that late results from it are ignored. */
     private var commandToken = 0
     private var wakeWordFailures = 0
+    private var listeningForStop = false
     /** Changes whenever a conversation ends. See [whileCurrent]. */
     @Volatile private var conversation = 0
     private val microphone by lazy { appComponent.microphoneArbiter() }
@@ -155,6 +156,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         private const val ERROR_RETRY_DELAY_MS = 2_000L
         private const val MAX_RETRY_DELAY_MS = 60_000L
         private const val SETTINGS_DELAY_MS = 500L
+        /** Shorter speech is over before it can be stopped by voice. */
+        private const val LONG_SPEECH_CHARS = 60
         /** Usually another app is using the microphone for a moment, so listening for the wake word continues. */
         private val MICROPHONE_ERRORS = setOf("audio_error", "mic_silenced", "vosk_error")
     }
@@ -230,12 +233,17 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private val stopSpeakingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != WidgetPrefs.ACTION_STOP_SPEAKING) return
-            cancelCompanionInteraction()
-        Log.d(TAG, "stopSpeakingReceiver: stop + resume wake word")
-            stopCommand()
-            voiceInteractor.interrupt { resumeWakeWord() }
+            stopSpeaking()
         }
     }
+
+    private fun stopSpeaking() {
+        Log.d(TAG, "Stop speaking and resume wake word")
+        cancelCompanionInteraction()
+        stopCommand()
+        voiceInteractor.interrupt { resumeWakeWord() }
+    }
+
     private fun cancelCompanionReplyTimeout() {
         companionReplyTimeout?.let(mainHandler::removeCallbacks)
         companionReplyTimeout = null
@@ -519,19 +527,13 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         waitingForWakeWord = true
         if (microphone.holder != null) return
         Log.d(TAG, "Starting Vosk wake word detection")
+        listeningForStop = false
         wakeWordDetector?.start(
             onDetected = { detection ->
                 if (destroyed || !beginConversation()) return@start
                 wakeWordFailures = 0
                 sttRetryCount = 0
-                if (detection.command != null) {
-                    Log.d(TAG, "Wake word detected together with a command")
-                    routeCommand(detection.command)
-                } else {
-                    Log.d(TAG, "Wake word detected — switching to STT")
-                    // Give an immediate audio cue so user knows to speak their command.
-                    speak("Yes?") { startSttOneShot() }
-                }
+                answerWakeWord(detection)
             },
             onError = {
                 if (destroyed) return@start
@@ -543,6 +545,35 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             }
         )
     }
+    private fun answerWakeWord(detection: VoskWakeWordDetector.Detection) {
+        if (detection.command != null) {
+            Log.d(TAG, "Wake word detected together with a command")
+            routeCommand(detection.command)
+        } else {
+            Log.d(TAG, "Wake word detected — switching to STT")
+            // Give an immediate audio cue so user knows to speak their command.
+            speak("Yes?") { startSttOneShot() }
+        }
+    }
+
+    /** Lets the user end a long answer by voice. Lasts until the microphone is needed for something else. */
+    private fun listenForStop() {
+        if (listeningForStop || destroyed || !voskModelReady || microphone.holder != MicrophoneArbiter.User.ASSISTANT) return
+        listeningForStop = true
+        wakeWordDetector?.start(
+            whileSpeaking = true,
+            onDetected = { detection ->
+                listeningForStop = false
+                if (destroyed) return@start
+                if (detection.stop) return@start stopSpeaking()
+                cancelCompanionInteraction()
+                stopCommand()
+                voiceInteractor.interrupt { if (!destroyed && beginConversation()) answerWakeWord(detection) }
+            },
+            onError = { listeningForStop = false }
+        )
+    }
+
     private val retryWakeWord = Runnable { if (waitingForWakeWord) startWakeWordDetection() }
 
     /** Returns false when Drive Mode is talking to the user. The wake word is then heard again afterwards. */
@@ -554,6 +585,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
     private fun stopWakeWordDetection() {
         mainHandler.removeCallbacks(retryWakeWord)
+        listeningForStop = false
         wakeWordDetector?.stop()
     }
 
@@ -588,6 +620,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         isListening = false
         sttRetryCount = 0
         sttEngine?.stopListening()
+        webAiSearchScraper.cancel()
         confirmWorkflow?.reset()
         confirmWorkflow = null
         smsReadingList  = emptyList()
@@ -1031,21 +1064,11 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             if (leoQuery.isNotEmpty()) {
                 Log.d(TAG, "Leo query requested")
                 speak("Asking Brave.") {
-                    webAiSearchScraper.searchStreaming(leoQuery, WebAiSearchScraper.Source.LEO,
-                        onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
-                        onDone  = whileCurrent { fullAnswer ->
-                            if (fullAnswer == null) {
-                                speak("Brave didn't have an answer. Try rephrasing or say brave clear to start fresh.") {
-                                    resumeWakeWord()
-                                }
-                            } else {
-                                // Chunks already queued to TTS via QUEUE_ADD.
-                                // Queue a silent sentinel so its onDone fires
-                                // after the last real chunk finishes speaking.
-                                speak(" ") { resumeWakeWord() }
-                            }
+                    askWeb(leoQuery, WebAiSearchScraper.Source.LEO) {
+                        speak("Brave didn't have an answer. Try rephrasing or say brave clear to start fresh.") {
+                            resumeWakeWord()
                         }
-                    )
+                    }
                 }
                 return
             }
@@ -1055,25 +1078,19 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             if (bingQuery.isNotEmpty()) {
                 Log.d(TAG, "Bing query requested")
                 speak("Asking Bing.") {
-                    webAiSearchScraper.searchStreaming(bingQuery, WebAiSearchScraper.Source.BING,
-                        onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
-                        onDone  = whileCurrent { answer ->
-                            if (answer != null) {
-                                Log.d(TAG, "Bing answer received")
-                                speak(" ") { resumeWakeWord() }
-                            } else {
+                    askWeb(bingQuery, WebAiSearchScraper.Source.BING) {
+                        speak("Bing has no answer. Asking Brave.") {
+                            askWeb(bingQuery, WebAiSearchScraper.Source.LEO) {
                                 if (braveSearchHandler.hasApiKey()) {
-                                    braveSearchHandler.search(bingQuery, whileCurrent { braveAnswer ->
-                                        speak(braveAnswer) { resumeWakeWord() }
+                                    braveSearchHandler.search(bingQuery, whileCurrent { answer ->
+                                        speak(answer) { resumeWakeWord() }
                                     })
                                 } else {
-                                    speak("Bing didn't have an answer for that. Try rephrasing or asking without the bing prefix.") {
-                                        resumeWakeWord()
-                                    }
+                                    speak("I couldn't find an answer for that. Try rephrasing your question.") { resumeWakeWord() }
                                 }
                             }
                         }
-                    )
+                    }
                 }
                 return
             }
@@ -1087,20 +1104,12 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         ) {
             Log.d(TAG, "General query — trying Brave AI")
             speak("Let me look that up.") {
-                webAiSearchScraper.searchStreaming(command, WebAiSearchScraper.Source.BRAVE,
-                    onChunk = whileCurrent { paragraph -> speakQueued(paragraph) },
-                    onDone  = whileCurrent { aiAnswer ->
-                        if (aiAnswer != null) {
-                            // Chunks already queued to TTS — resume after they finish
-                            speak(" ") { resumeWakeWord() }
-                        } else {
-                            Log.d(TAG, "Brave returned nothing — falling back to DuckDuckGo")
-                            generalQueryHandler.fetchAndSpeak(command, whileCurrent { answer ->
-                                speak(answer) { resumeWakeWord() }
-                            })
-                        }
-                    }
-                )
+                askWeb(command, WebAiSearchScraper.Source.LEO) {
+                    Log.d(TAG, "No web answer — falling back to DuckDuckGo")
+                    generalQueryHandler.fetchAndSpeak(command, whileCurrent { answer ->
+                        speak(answer) { resumeWakeWord() }
+                    })
+                }
             }
             return
         }
@@ -1593,6 +1602,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
      */
     private fun speak(text: String, onDone: (() -> Unit)? = null) {
         Log.d(TAG, "TTS speech requested")
+        if (text.length >= LONG_SPEECH_CHARS) listenForStop()
         voiceInteractor.speak(text, onDone ?: {})
     }
 
@@ -1602,6 +1612,20 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
      * AndroidTtsEngine.speak() uses QUEUE_ADD so this is a plain delegation.
      */
     private fun speakQueued(text: String) {
+        listenForStop()
         voiceInteractor.speak(text)
+    }
+
+    /** Reads an answer from the web aloud while the page is still writing it. */
+    private fun askWeb(query: String, source: WebAiSearchScraper.Source, onNothing: () -> Unit) {
+        listenForStop()
+        webAiSearchScraper.ask(query, source, onText = whileCurrent { speakQueued(it) }, onEnd = whileCurrent { end ->
+            when (end) {
+                AnswerCollector.End.NONE -> onNothing()
+                // The answer is still being read, so this waits for its end
+                AnswerCollector.End.COMPLETE -> speak(" ") { resumeWakeWord() }
+                AnswerCollector.End.PARTIAL -> speak("The rest of the answer didn't arrive.") { resumeWakeWord() }
+            }
+        })
     }
 }

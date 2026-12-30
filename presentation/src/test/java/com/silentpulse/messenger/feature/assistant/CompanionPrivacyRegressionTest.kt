@@ -36,7 +36,7 @@ class CompanionPrivacyRegressionTest {
     fun `unrouted health questions return locally before every online backend`() {
         val entry = service.indexOf("if (routeCompanionCommand(command, c)) return")
         for (backend in listOf("weatherHandler.fetchAndSpeak(", "driveTimeHandler.fetchAndSpeak(",
-            "stockQueryHandler.fetchPrice(", "webAiSearchScraper.searchStreaming(",
+            "stockQueryHandler.fetchPrice(", "askWeb(",
             "braveSearchHandler.search(", "generalQueryHandler.fetchAndSpeak(")) {
             assertTrue(backend, entry in 0 until service.indexOf(backend))
         }
@@ -45,7 +45,7 @@ class CompanionPrivacyRegressionTest {
         assertTrue(refusal.contains("commandRouter.isPrivateHealthCommand(command)"))
         assertTrue(refusal.contains("return true"))
         assertTrue(refusal.indexOf("return true") < refusal.indexOf("return false"))
-        assertFalse(refusal.contains("searchStreaming"))
+        assertFalse(refusal.contains("askWeb"))
         assertFalse(refusal.contains("fetchAndSpeak"))
     }
 

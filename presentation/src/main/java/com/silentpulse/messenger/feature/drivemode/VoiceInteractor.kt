@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import com.silentpulse.messenger.feature.assistant.AnswerText
 import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
 import java.util.Locale
@@ -46,6 +47,8 @@ class VoiceInteractor internal constructor(
     ) : this(context, onFailure, onReady, null)
 
     companion object {
+        private const val MAX_CHARS = 1_000
+
         private val speakers = java.util.concurrent.CopyOnWriteArraySet<VoiceInteractor>()
 
         /** True while any part of the app is talking, so that the wake word listener can ignore it. */
@@ -103,7 +106,9 @@ class VoiceInteractor internal constructor(
         val token = generation
         mainHandler.post {
             if (closed || token != generation) return@post
-            pending.addLast(Utterance(text, onDone))
+            // Speech engines refuse very long texts
+            val parts = AnswerText.split(text, MAX_CHARS)
+            parts.forEachIndexed { index, part -> pending.addLast(Utterance(part, if (index == parts.lastIndex) onDone else ({}))) }
             speakNext()
         }
     }
@@ -117,6 +122,7 @@ class VoiceInteractor internal constructor(
             return
         }
         speaking = true
+        OwnSpeech.begin(utterance.text)
         Timber.d("VoiceInteractor: submitting offline speech")
         ttsEngine.speak(utterance.text, onError = { code ->
             mainHandler.post { if (token == generation) reportFailure(code) }

@@ -167,10 +167,10 @@ class PlatformPrivacyTest {
         assertFalse(scraper.contains("writeText("))
         assertFalse(scraper.contains("java.io.File"))
         assertFalse(scraper.contains("console.log("))
-        assertEquals(2, Regex("webChromeClient = DiagnosticFreeWebChromeClient\\(\\)").findAll(scraper).count())
-        val diagnostic = scraper.substringAfter("fun debugDump(").substringBefore("// ── HTTP helper")
+        assertEquals(1, Regex("webChromeClient = DiagnosticFreeWebChromeClient\\(\\)").findAll(scraper).count())
+        val diagnostic = scraper.substringAfter("fun debugDump(").substringBefore("companion object")
         assertTrue(diagnostic.contains("BuildConfig.DEBUG"))
-        for (forbidden in listOf("loadUrl(", "evaluateJavascript(", "httpGet(", "leoInitialized =",
+        for (forbidden in listOf("loadUrl(", "evaluateJavascript(", "ask(", "cancel(",
             "removeAllCookies", "clearHistory", "clearCache")) {
             assertFalse("Diagnostics must not change chat state", diagnostic.contains(forbidden))
         }
@@ -183,7 +183,7 @@ class PlatformPrivacyTest {
         assertTrue(client.contains("onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean = true"))
         assertFalse(client.contains("consoleMessage."))
         assertFalse(client.contains("Log."))
-        for (name in listOf("BingChatVerificationActivity", "OutlookVerificationActivity", "OutlookWebScraper")) {
+        for (name in listOf("OutlookVerificationActivity", "OutlookWebScraper")) {
             assertTrue(File(java, "feature/assistant/$name.kt").readText().contains("DiagnosticFreeWebChromeClient()"))
         }
     }

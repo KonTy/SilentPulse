@@ -527,13 +527,6 @@
             android:exported="false" />
 
         <!-- Debug only: ADB-triggered test notifications with RemoteInput reply support -->
-        <!-- BingChatVerificationActivity: one-time human verification for Bing Chat.
-             Open manually from Settings to solve the CAPTCHA and save cookies. -->
-        <activity
-            android:name=".feature.assistant.BingChatVerificationActivity"
-            android:label="Bing Chat Verification"
-            android:exported="true" />
-
         <!-- OutlookVerificationActivity: one-time MFA login for Outlook Web App.
              User completes MFA, cookies persist for headless inbox scraping. -->
         <activity

@@ -270,7 +270,7 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
 
             // Behavior
             val currentWord = WidgetPrefs.getWakeWord(context)
-            currentKeywordSummary.text = "Current word: $currentWord"
+            showKeyword(currentWord)
 
             voiceReplySwitch.isChecked = state.driveModeVoiceReplyEnabled
             timeoutRow.isVisible       = state.driveModeVoiceReplyEnabled
@@ -515,9 +515,13 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
             .show()
     }
 
+    private fun showKeyword(word: String) {
+        currentKeywordSummary.text = "Current word: $word\nTo end a long answer, say “stop reading” or the trigger word."
+    }
+
     private fun saveKeyword(word: String) {
         WidgetPrefs.setWakeWord(context, word)
-        if (view != null) currentKeywordSummary.text = "Current word: $word"
+        if (view != null) showKeyword(word)
 
         // Restart the service if it’s running so it picks up the new word
         VoiceServices.stop(context, VoiceAssistantService::class.java)
