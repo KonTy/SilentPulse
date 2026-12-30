@@ -19,9 +19,12 @@
 package com.silentpulse.messenger.interactor
 
 import android.content.Context
+import android.net.Uri
+import android.provider.Telephony
 import com.silentpulse.messenger.model.Conversation
 import com.silentpulse.messenger.repository.ConversationRepository
 import com.silentpulse.messenger.repository.MessageRepository
+import com.silentpulse.messenger.withSdkInt
 import io.reactivex.Flowable
 import org.junit.Before
 import org.junit.Test
@@ -90,11 +93,28 @@ class SendMessageTest {
         )
 
         // When
-        val testSubscriber = sendMessage.buildObservable(params).test()
+        // TelephonyCompat parses a Uri when it's first loaded, so Uri needs to be mocked too
+        val testSubscriber = mockStatic(Uri::class.java).use {
+            mockStatic(Telephony.Threads::class.java).use { threads ->
+                threads.`when`<Long> {
+                    Telephony.Threads.getOrCreateThreadId(context, params.addresses.toSet())
+                }.thenReturn(150L)
+
+                withSdkInt(35) { sendMessage.buildObservable(params).test() }
+            }
+        }
 
         // Then
         testSubscriber.assertComplete()
         testSubscriber.assertNoErrors()
+        verify(messageRepo).sendMessage(
+            params.subId,
+            150L,
+            params.addresses,
+            params.body,
+            params.attachments,
+            params.delay
+        )
         verify(conversationRepo).getOrCreateConversation(params.addresses)
         verify(conversationRepo).updateConversations(200L)
         verify(conversationRepo).markUnarchived(200L)

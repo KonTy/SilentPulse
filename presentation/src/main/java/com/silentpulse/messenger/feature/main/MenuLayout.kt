@@ -26,8 +26,15 @@ data class MenuLayout(val bar: List<MenuEntry>, val more: List<MenuEntry>) {
 
     fun encode(): String = listOf(bar, more).joinToString("|") { entries -> entries.joinToString(",") { it.name } }
 
+    /** On a very narrow screen, icons that would be too small to tap move to the top of the menu. */
+    fun fitting(widthDp: Int): MenuLayout {
+        val icons = (widthDp / MIN_ICON_DP - 1).coerceAtLeast(0)
+        return if (bar.size <= icons) this else MenuLayout(bar.take(icons), bar.drop(icons) + more)
+    }
+
     companion object {
         const val MAX_BAR = 5
+        private const val MIN_ICON_DP = 48
         val DEFAULT = MenuLayout(MenuEntry.entries.take(MAX_BAR), MenuEntry.entries.drop(MAX_BAR))
 
         /** Every entry always stays reachable: any that [saved] does not mention are added to the menu. */

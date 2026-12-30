@@ -110,6 +110,16 @@ class MessageRepositoryImpl @Inject constructor(
                 .findFirst()
     }
 
+    override fun getUnmanagedMessage(id: Long): Message? {
+        return Realm.getDefaultInstance().use { realm ->
+            realm.refresh()
+            realm.where(Message::class.java)
+                    .equalTo("id", id)
+                    .findFirst()
+                    ?.let(realm::copyFromRealm)
+        }
+    }
+
     override fun getMessageForPart(id: Long): Message? {
         return Realm.getDefaultInstance()
                 .where(Message::class.java)
@@ -168,10 +178,13 @@ class MessageRepositoryImpl @Inject constructor(
     }
 
     override fun savePart(id: Long): File? {
-        val part = getPart(id) ?: return null
+        // The message is only linked to its part while the database is open
+        val (part, date) = Realm.getDefaultInstance().use { realm ->
+            val part = realm.where(MmsPart::class.java).equalTo("id", id).findFirst() ?: return null
+            realm.copyFromRealm(part) to part.messages?.firstOrNull()?.date
+        }
 
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(part.type) ?: return null
-        val date = part.messages?.first()?.date
         val dir = File(context.getExternalFilesDir(null), "Media").apply { mkdirs() }
         val fileName = part.name?.takeIf { name -> name.endsWith(extension) }
                 ?: "${part.type.split("/").last()}_$date.$extension"
@@ -203,15 +216,16 @@ class MessageRepositoryImpl @Inject constructor(
      * Retrieves the list of messages which should be shown in the notification
      * for a given conversation
      */
-    override fun getUnreadUnseenMessages(threadId: Long): RealmResults<Message> {
-        return Realm.getDefaultInstance()
-                .also { it.refresh() }
-                .where(Message::class.java)
-                .equalTo("seen", false)
-                .equalTo("read", false)
-                .equalTo("threadId", threadId)
-                .sort("date")
-                .findAll()
+    override fun getUnreadUnseenMessages(threadId: Long): List<Message> {
+        return Realm.getDefaultInstance().use { realm ->
+            realm.refresh()
+            realm.copyFromRealm(realm.where(Message::class.java)
+                    .equalTo("seen", false)
+                    .equalTo("read", false)
+                    .equalTo("threadId", threadId)
+                    .sort("date")
+                    .findAll())
+        }
     }
 
     override fun getUnreadMessages(threadId: Long): RealmResults<Message> {

@@ -104,7 +104,7 @@ class NotificationManagerImpl @Inject constructor(
             return
         }
 
-        val conversation = conversationRepo.getConversation(threadId) ?: return
+        val conversation = conversationRepo.getUnmanagedConversation(threadId) ?: return
         val lastRecipient = conversation.lastMessage?.let { lastMessage ->
             conversation.recipients.find { recipient ->
                 phoneNumberUtils.compare(recipient.address, lastMessage.address)
@@ -317,13 +317,13 @@ class NotificationManagerImpl @Inject constructor(
     }
 
     override fun notifyFailed(msgId: Long) {
-        val message = messageRepo.getMessage(msgId)
+        val message = messageRepo.getUnmanagedMessage(msgId)
 
         if (message == null || !message.isFailedMessage()) {
             return
         }
 
-        val conversation = conversationRepo.getConversation(message.threadId) ?: return
+        val conversation = conversationRepo.getUnmanagedConversation(message.threadId) ?: return
         val lastRecipient = conversation.lastMessage?.let { lastMessage ->
             conversation.recipients.find { recipient ->
                 phoneNumberUtils.compare(recipient.address, lastMessage.address)
@@ -394,7 +394,7 @@ class NotificationManagerImpl @Inject constructor(
             }
 
             else -> {
-                val conversation = conversationRepo.getConversation(threadId) ?: return
+                val conversation = conversationRepo.getUnmanagedConversation(threadId) ?: return
                 val channelId = buildNotificationChannelId(threadId)
                 val title = conversation.getTitle()
                 NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_HIGH).apply {

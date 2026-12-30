@@ -30,6 +30,9 @@ interface MessageRepository {
 
     fun getMessage(id: Long): Message?
 
+    /** A copy that holds no database connection open. Use this outside the main thread. */
+    fun getUnmanagedMessage(id: Long): Message?
+
     fun getMessageForPart(id: Long): Message?
 
     fun getLastIncomingMessage(threadId: Long): RealmResults<Message>
@@ -46,7 +49,7 @@ interface MessageRepository {
      * Retrieves the list of messages which should be shown in the notification
      * for a given conversation
      */
-    fun getUnreadUnseenMessages(threadId: Long): RealmResults<Message>
+    fun getUnreadUnseenMessages(threadId: Long): List<Message>
 
     /**
      * Retrieves the list of messages which should be shown in the quickreply popup

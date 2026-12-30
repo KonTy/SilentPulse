@@ -52,7 +52,8 @@ class SpeechPrivacyRegressionTest {
 
     @Test fun `speech sources never persist queries or log payloads`() {
         val files = File(feature, "drivemode").listFiles()!!.filter { it.extension == "kt" } +
-            listOf(File(feature, "assistant/VoiceAssistantService.kt"), File(feature, "assistant/VoskWakeWordDetector.kt"))
+            listOf(File(feature, "assistant/VoiceAssistantService.kt"), File(feature, "assistant/VoskWakeWordDetector.kt"),
+                File(feature, "assistant/WakeWordVocabulary.kt"))
         val privateInterpolation = Regex("""\$(?:\{)?(?:text|transcript|partial|hypothesis|recognizedText|spokenText|schemaJson|replyText|messageBody|sender|recipientName|command|c|answer|bingQuery|leoQuery|modelPath|notificationKey|threadId)(?:\}|["\\ .,:])""")
         files.forEach { file ->
             file.readLines().filter { it.contains("Log.") || it.contains("Timber.") }.forEach { line ->
@@ -69,7 +70,7 @@ class SpeechPrivacyRegressionTest {
         assertFalse(drive("KokoroTtsEngine").contains("OfflineTts("))
         assertTrue(drive("VoskPrivacy").contains("vosk_set_log_level(-10)"))
         assertTrue(drive("VoskSttEngine").contains("VoskPrivacy.disableNativeLogging()"))
-        assertTrue(assistant("VoskWakeWordDetector").contains("VoskPrivacy.disableNativeLogging()"))
+        assertTrue(assistant("WakeWordVocabulary").contains("VoskPrivacy.disableNativeLogging()"))
         val native = File(root, "presentation/src/main/cpp/whisper/jni.c").readText()
         assertTrue(native.contains("whisper_log_set(discard_native_log, NULL)"))
         assertTrue(native.contains("ggml_log_set(discard_native_log, NULL)"))

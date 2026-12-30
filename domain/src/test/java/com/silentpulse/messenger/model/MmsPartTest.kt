@@ -50,14 +50,6 @@ class MmsPartTest {
     }
 
     @Test
-    fun `getSummary should return null for non-text parts`() {
-        mmsPart.type = "image/jpeg"
-        mmsPart.text = null
-        
-        assertNull(mmsPart.getSummary())
-    }
-
-    @Test
     fun `getSummary should return null when text is null`() {
         mmsPart.type = "text/plain"
         mmsPart.text = null
@@ -66,39 +58,44 @@ class MmsPartTest {
     }
 
     @Test
-    fun `isText should return true for text types`() {
-        mmsPart.type = "text/plain"
-        assertTrue(mmsPart.isText())
-        
+    fun `getSummary should only use text from plain text parts`() {
+        mmsPart.text = "<p>Hello world</p>"
+
         mmsPart.type = "text/html"
-        assertTrue(mmsPart.isText())
+        assertNull(mmsPart.getSummary())
+
+        mmsPart.type = "application/smil"
+        assertNull(mmsPart.getSummary())
     }
 
     @Test
-    fun `isText should return false for non-text types`() {
-        mmsPart.type = "image/jpeg"
-        assertFalse(mmsPart.isText())
-        
-        mmsPart.type = "video/mp4"
-        assertFalse(mmsPart.isText())
+    fun `getSummary should describe contact card parts`() {
+        mmsPart.type = "text/x-vCard"
+        assertEquals("Contact card", mmsPart.getSummary())
     }
 
     @Test
-    fun `isImage should return true for image types`() {
+    fun `getSummary should describe image parts`() {
         mmsPart.type = "image/jpeg"
-        assertTrue(mmsPart.isImage())
-        
+        assertEquals("Photo", mmsPart.getSummary())
+
         mmsPart.type = "image/png"
-        assertTrue(mmsPart.isImage())
+        assertEquals("Photo", mmsPart.getSummary())
     }
 
     @Test
-    fun `isVideo should return true for video types`() {
+    fun `getSummary should describe video parts`() {
         mmsPart.type = "video/mp4"
-        assertTrue(mmsPart.isVideo())
-        
+        assertEquals("Video", mmsPart.getSummary())
+
         mmsPart.type = "video/3gpp"
-        assertTrue(mmsPart.isVideo())
+        assertEquals("Video", mmsPart.getSummary())
+    }
+
+    @Test
+    fun `getSummary should return null for unsupported parts`() {
+        mmsPart.type = "audio/mpeg"
+        assertNull(mmsPart.getSummary())
     }
 
     @Test

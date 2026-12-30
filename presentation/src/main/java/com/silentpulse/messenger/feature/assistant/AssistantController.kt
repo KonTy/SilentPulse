@@ -497,25 +497,41 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
             .setPositiveButton("Save") { _, _ ->
                 val word = WakeWordMatcher.normalize(input.text.toString())
                 if (!WakeWordMatcher.isUsable(word)) {
-                    Toast.makeText(context, "Use a word of at least 3 letters, without digits or symbols", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "Use a word of at least 3 letters, without digits or symbols", Toast.LENGTH_LONG).show()
                 } else {
-                    WidgetPrefs.setWakeWord(context, word)
-                    currentKeywordSummary.text = "Current word: $word"
-
-                    // Restart the service if it’s running so it picks up the new word
-                    val svc = Intent(context, VoiceAssistantService::class.java)
-                    context.stopService(svc)
-                    if (prefs.driveModeWakeWordEnabled.get()) {
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
-                            context.startForegroundService(svc)
-                        else
-                            context.startService(svc)
+                    WakeWordVocabulary.check(ctx, word) { unknown ->
+                        if (activity == null || activity!!.isFinishing) return@check
+                        if (unknown.isNullOrEmpty()) saveKeyword(word) else showUnknownKeyword(unknown)
                     }
-                    Toast.makeText(context, "Trigger word set to ‘$word’", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun showUnknownKeyword(unknown: List<String>) {
+        MaterialAlertDialogBuilder(activity ?: return)
+            .setTitle("SilentPulse can’t hear that word")
+            .setMessage("The offline speech model doesn’t know ‘${unknown.joinToString(" ")}’, so it would never respond. Your trigger word hasn’t changed.")
+            .setPositiveButton("Choose another") { _, _ -> showChangeKeywordDialog() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveKeyword(word: String) {
+        WidgetPrefs.setWakeWord(context, word)
+        if (view != null) currentKeywordSummary.text = "Current word: $word"
+
+        // Restart the service if it’s running so it picks up the new word
+        val svc = Intent(context, VoiceAssistantService::class.java)
+        context.stopService(svc)
+        if (prefs.driveModeWakeWordEnabled.get()) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+                context.startForegroundService(svc)
+            else
+                context.startService(svc)
+        }
+        Toast.makeText(context, "Trigger word set to ‘$word’", Toast.LENGTH_SHORT).show()
     }
     // ── Voice assistant prerequisites check ────────────────────────────────
 

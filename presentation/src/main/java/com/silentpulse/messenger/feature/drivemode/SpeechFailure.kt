@@ -34,6 +34,8 @@ object SpeechFailure {
             "Kokoro is disabled because this bundled version can log spoken text. Select Android with an installed offline voice in Drive Mode settings."
         "wake_word_unavailable" ->
             "The wake word listener could not start. Turn the assistant off and on again."
+        "wake_word_unknown" ->
+            "The offline model does not know your trigger word. Choose another one in the assistant settings."
         "permission_denied" -> "Grant SilentPulse microphone permission in Android settings."
         "no_match", "speech_timeout" -> "No speech was recognized. Please try again."
         else -> "Offline speech is unavailable. Check your speech engine and installed models in settings."

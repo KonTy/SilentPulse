@@ -19,6 +19,7 @@
 package com.silentpulse.messenger.interactor
 
 import android.telephony.SmsMessage
+import com.f2prateek.rx.preferences2.Preference
 import com.silentpulse.messenger.blocking.BlockingClient
 import com.silentpulse.messenger.manager.NotificationManager
 import com.silentpulse.messenger.manager.ShortcutManager
@@ -29,6 +30,9 @@ import com.silentpulse.messenger.repository.MessageRepository
 import com.silentpulse.messenger.util.Preferences
 import io.reactivex.Single
 import io.realm.RealmList
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyInt
@@ -36,14 +40,9 @@ import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mock
 import org.mockito.Mockito.`when`
-import org.mockito.Mockito.any
-import org.mockito.Mockito.anyList
-import org.mockito.Mockito.eq
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.MockitoAnnotations
-import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 
 class ReceiveSmsTest {
 
@@ -57,8 +56,8 @@ class ReceiveSmsTest {
     @Mock private lateinit var smsMessage: SmsMessage
     @Mock private lateinit var message: Message
     @Mock private lateinit var conversation: Conversation
-    @Mock private lateinit var dropPref: com.silentpulse.messenger.util.Preferences.Preference<Boolean>
-    @Mock private lateinit var blockingManagerPref: com.silentpulse.messenger.util.Preferences.Preference<Int>
+    @Mock private lateinit var dropPref: Preference<Boolean>
+    @Mock private lateinit var blockingManagerPref: Preference<Int>
 
     private lateinit var receiveSms: ReceiveSms
 
@@ -84,7 +83,7 @@ class ReceiveSmsTest {
         `when`(smsMessage.displayOriginatingAddress).thenReturn("+1234567890")
         `when`(smsMessage.displayMessageBody).thenReturn("Test message")
         `when`(smsMessage.timestampMillis).thenReturn(1234567890L)
-        `when`(blockingClient.shouldBlock(anyString())).thenReturn(Single.just(BlockingClient.Action.Allow))
+        `when`(blockingClient.shouldBlock(anyString())).thenReturn(Single.just(BlockingClient.Action.DoNothing))
         `when`(message.threadId).thenReturn(1L)
         `when`(message.id).thenReturn(100L)
         `when`(conversation.id).thenReturn(1L)
@@ -93,7 +92,7 @@ class ReceiveSmsTest {
         `when`(messageRepo.insertReceivedSms(anyInt(), anyString(), anyString(), anyLong()))
             .thenReturn(message)
         `when`(conversationRepo.getOrCreateConversation(anyLong())).thenReturn(conversation)
-        `when`(updateBadge.buildObservable(any())).thenReturn(io.reactivex.Flowable.just(Unit))
+        `when`(updateBadge.buildObservable(Unit)).thenReturn(io.reactivex.Flowable.just(Unit))
     }
 
     @Test
@@ -109,10 +108,10 @@ class ReceiveSmsTest {
         testObserver.assertNoErrors()
         
         verify(messageRepo).insertReceivedSms(
-            eq(1),
-            eq("+1234567890"),
-            eq("Test message"),
-            eq(1234567890L)
+            1,
+            "+1234567890",
+            "Test message",
+            1234567890L
         )
         verify(conversationRepo).updateConversations(1L)
         verify(notificationManager).update(1L)
@@ -133,18 +132,28 @@ class ReceiveSmsTest {
         testObserver.assertNoErrors()
         
         verify(messageRepo).insertReceivedSms(
-            eq(1),
-            eq("+1234567890"),
-            eq(""),
-            eq(1234567890L)
+            1,
+            "+1234567890",
+            "",
+            1234567890L
         )
+    }
+
+    @Test
+    fun `message without any readable body is still stored`() {
+        `when`(smsMessage.displayMessageBody).thenReturn(null)
+
+        receiveSms.buildObservable(ReceiveSms.Params(subId = 1, messages = arrayOf(smsMessage))).test()
+            .assertNoErrors()
+
+        verify(messageRepo).insertReceivedSms(1, "+1234567890", "", 1234567890L)
     }
 
     @Test
     fun `blocked sender with drop enabled should not store message`() {
         // Arrange
         `when`(blockingClient.shouldBlock(anyString()))
-            .thenReturn(Single.just(BlockingClient.Action.Block(0, "Blocked")))
+            .thenReturn(Single.just(BlockingClient.Action.Block("Blocked")))
         `when`(dropPref.get()).thenReturn(true)
         val params = ReceiveSms.Params(subId = 1, messages = arrayOf(smsMessage))
 
@@ -164,7 +173,7 @@ class ReceiveSmsTest {
     fun `blocked sender with drop disabled should store and mark as blocked`() {
         // Arrange
         `when`(blockingClient.shouldBlock(anyString()))
-            .thenReturn(Single.just(BlockingClient.Action.Block(0, "Blocked")))
+            .thenReturn(Single.just(BlockingClient.Action.Block("Blocked")))
         `when`(dropPref.get()).thenReturn(false)
         val params = ReceiveSms.Params(subId = 1, messages = arrayOf(smsMessage))
 
@@ -177,7 +186,7 @@ class ReceiveSmsTest {
         
         verify(messageRepo).insertReceivedSms(anyInt(), anyString(), anyString(), anyLong())
         verify(messageRepo).markRead(1L)
-        verify(conversationRepo).markBlocked(eq(listOf(1L)), anyInt(), eq("Blocked"))
+        verify(conversationRepo).markBlocked(listOf(1L), 0, "Blocked")
     }
 
     @Test
@@ -249,10 +258,10 @@ class ReceiveSmsTest {
         testObserver.assertNoErrors()
         
         verify(messageRepo).insertReceivedSms(
-            eq(1),
-            eq("+1234567890"),
-            eq("Part 1 Part 2"),
-            eq(1234567890L)
+            1,
+            "+1234567890",
+            "Part 1 Part 2",
+            1234567890L
         )
     }
 
@@ -283,7 +292,7 @@ class ReceiveSmsTest {
 
         // Assert
         assertEquals(params1.subId, params2.subId)
-        assertEquals(params1.messages, params2.messages)
+        assertSame(params1.messages, params2.messages)
         assertNotEquals(params1.subId, params3.subId)
     }
 
@@ -306,10 +315,10 @@ class ReceiveSmsTest {
         testObserver.assertNoErrors()
         
         verify(messageRepo).insertReceivedSms(
-            eq(1),
-            eq("+1234567890"),
-            eq("Part 1"),
-            eq(1234567890L)
+            1,
+            "+1234567890",
+            "Part 1",
+            1234567890L
         )
     }
 }

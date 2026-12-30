@@ -143,7 +143,7 @@ class MarkReadTest {
         // Given
         val threadIds = listOf(1L)
         val exception = RuntimeException("Badge error")
-        `when`(updateBadge.buildObservable(Unit)).thenReturn(Flowable.error(exception))
+        `when`(updateBadge.buildObservable(Unit)).thenReturn(Flowable.error<Unit>(exception))
 
         // When
         val testSubscriber = markRead.buildObservable(threadIds).test()

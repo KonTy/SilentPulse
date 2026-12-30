@@ -48,7 +48,7 @@ class ImportedContact(val record: ContactRecord, val photo: ByteArray?)
 
 /** Streams contacts out of a vCard 2.1, 3.0 or 4.0 file one at a time, so photos never accumulate in memory. */
 class ContactVCardReader(input: InputStream, private val charset: Charset? = null) : Closeable {
-    private val source = LimitedReader(decode(input))
+    private val source = LimitedReader(EncodedSemicolonReader(decode(input)))
     private val reader = VCardReader(source)
 
     fun next(): ImportedContact? {

@@ -6,6 +6,8 @@
 -keep class com.sun.jna.** { *; }
 -keep interface com.sun.jna.** { *; }
 -keepclassmembers class * implements com.sun.jna.Library { *; }
+# JNA implements these at run time, so R8 would otherwise conclude that they are never used
+-keep interface * extends com.sun.jna.Library { *; }
 -keep class org.vosk.** { *; }
 -dontwarn com.sun.jna.**
 -dontwarn org.vosk.**

@@ -59,9 +59,8 @@ class ReceiveSms @Inject constructor(
                     }
 
                     val time = messages[0].timestampMillis
-                    val body: String = messages
-                            .mapNotNull { message -> message.displayMessageBody }
-                            .reduce { body, new -> body + new }
+                    val body = messages
+                            .joinToString("") { message -> message.displayMessageBody.orEmpty() }
 
                     // Add the message to the db
                     val message = messageRepo.insertReceivedSms(it.subId, address, body, time)

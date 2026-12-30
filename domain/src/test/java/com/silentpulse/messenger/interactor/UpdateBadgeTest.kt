@@ -18,8 +18,8 @@
  */
 package com.silentpulse.messenger.interactor
 
+import com.silentpulse.messenger.manager.ShortcutManager
 import com.silentpulse.messenger.manager.WidgetManager
-import com.silentpulse.messenger.repository.MessageRepository
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,70 +30,59 @@ import org.mockito.junit.MockitoJUnitRunner
 @RunWith(MockitoJUnitRunner::class)
 class UpdateBadgeTest {
 
-    @Mock private lateinit var messageRepo: MessageRepository
+    @Mock private lateinit var shortcutManager: ShortcutManager
     @Mock private lateinit var widgetManager: WidgetManager
 
     private lateinit var updateBadge: UpdateBadge
 
     @Before
     fun setUp() {
-        updateBadge = UpdateBadge(messageRepo, widgetManager)
+        updateBadge = UpdateBadge(shortcutManager, widgetManager)
     }
 
     @Test
-    fun `buildObservable should update widget with unread count`() {
-        // Given
-        val unreadCount = 5L
-        `when`(messageRepo.getUnreadCount()).thenReturn(unreadCount)
-
+    fun `buildObservable should update launcher badge and widget unread count`() {
         // When
         val testSubscriber = updateBadge.buildObservable(Unit).test()
 
         // Then
         testSubscriber.assertComplete()
         testSubscriber.assertNoErrors()
-        testSubscriber.assertValue(Unit)
-        
-        verify(messageRepo).getUnreadCount()
-        verify(widgetManager).updateBadge(unreadCount)
+        testSubscriber.assertValueCount(1)
+
+        verify(shortcutManager).updateBadge()
+        verify(widgetManager).updateUnreadCount()
+        verifyNoMoreInteractions(shortcutManager, widgetManager)
     }
 
     @Test
-    fun `buildObservable should update widget with zero when no unread messages`() {
-        // Given
-        `when`(messageRepo.getUnreadCount()).thenReturn(0L)
-
+    fun `buildObservable should do nothing until subscribed`() {
         // When
-        val testSubscriber = updateBadge.buildObservable(Unit).test()
+        updateBadge.buildObservable(Unit)
 
         // Then
-        testSubscriber.assertComplete()
-        testSubscriber.assertNoErrors()
-        
-        verify(widgetManager).updateBadge(0L)
+        verifyNoInteractions(shortcutManager, widgetManager)
     }
 
     @Test
-    fun `buildObservable should handle large unread counts`() {
+    fun `buildObservable should update again on each subscription`() {
         // Given
-        val largeCount = 999L
-        `when`(messageRepo.getUnreadCount()).thenReturn(largeCount)
+        val observable = updateBadge.buildObservable(Unit)
 
         // When
-        val testSubscriber = updateBadge.buildObservable(Unit).test()
+        observable.test()
+        observable.test()
 
         // Then
-        testSubscriber.assertComplete()
-        testSubscriber.assertNoErrors()
-        
-        verify(widgetManager).updateBadge(largeCount)
+        verify(shortcutManager, times(2)).updateBadge()
+        verify(widgetManager, times(2)).updateUnreadCount()
     }
 
     @Test
-    fun `buildObservable should propagate repository errors`() {
+    fun `buildObservable should propagate shortcut manager errors`() {
         // Given
-        val exception = RuntimeException("Database error")
-        `when`(messageRepo.getUnreadCount()).thenThrow(exception)
+        val exception = RuntimeException("Badge error")
+        doThrow(exception).`when`(shortcutManager).updateBadge()
 
         // When
         val testSubscriber = updateBadge.buildObservable(Unit).test()
@@ -101,21 +90,36 @@ class UpdateBadgeTest {
         // Then
         testSubscriber.assertError(exception)
         testSubscriber.assertNotComplete()
-        
-        verify(widgetManager, never()).updateBadge(anyLong())
+
+        verify(widgetManager, never()).updateUnreadCount()
     }
 
     @Test
-    fun `buildObservable should call repository before widget manager`() {
+    fun `buildObservable should propagate widget manager errors`() {
         // Given
-        `when`(messageRepo.getUnreadCount()).thenReturn(3L)
-        val inOrder = inOrder(messageRepo, widgetManager)
+        val exception = RuntimeException("Widget error")
+        doThrow(exception).`when`(widgetManager).updateUnreadCount()
+
+        // When
+        val testSubscriber = updateBadge.buildObservable(Unit).test()
+
+        // Then
+        testSubscriber.assertError(exception)
+        testSubscriber.assertNotComplete()
+
+        verify(shortcutManager).updateBadge()
+    }
+
+    @Test
+    fun `buildObservable should update launcher badge before widget`() {
+        // Given
+        val inOrder = inOrder(shortcutManager, widgetManager)
 
         // When
         updateBadge.buildObservable(Unit).test()
 
         // Then
-        inOrder.verify(messageRepo).getUnreadCount()
-        inOrder.verify(widgetManager).updateBadge(3L)
+        inOrder.verify(shortcutManager).updateBadge()
+        inOrder.verify(widgetManager).updateUnreadCount()
     }
 }

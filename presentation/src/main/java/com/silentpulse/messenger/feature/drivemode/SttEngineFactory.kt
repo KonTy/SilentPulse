@@ -36,7 +36,7 @@ class SttEngineFactory @Inject constructor(
             when {
                 path.isBlank() -> UnavailableSttEngine("vosk_no_model_path")
                 !File(path).isDirectory -> UnavailableSttEngine("vosk_model_not_found")
-                else -> VoskSttEngine(context, path)
+                else -> VoskSttEngine(path)
             }
         },
         whisper = {

@@ -18,7 +18,6 @@
  */
 package com.silentpulse.messenger.interactor
 
-import com.silentpulse.messenger.manager.NotificationManager
 import com.silentpulse.messenger.repository.MessageRepository
 import io.reactivex.Flowable
 import org.junit.Before
@@ -32,14 +31,13 @@ import org.mockito.junit.MockitoJUnitRunner
 class MarkUnreadTest {
 
     @Mock private lateinit var messageRepo: MessageRepository
-    @Mock private lateinit var notificationManager: NotificationManager
     @Mock private lateinit var updateBadge: UpdateBadge
 
     private lateinit var markUnread: MarkUnread
 
     @Before
     fun setUp() {
-        markUnread = MarkUnread(messageRepo, notificationManager, updateBadge)
+        markUnread = MarkUnread(messageRepo, updateBadge)
         
         // Setup default mocks
         `when`(updateBadge.buildObservable(Unit)).thenReturn(Flowable.just(Unit))
@@ -58,7 +56,6 @@ class MarkUnreadTest {
         testSubscriber.assertNoErrors()
         
         verify(messageRepo).markUnread(123L)
-        verify(notificationManager).update(123L)
         verify(updateBadge).buildObservable(Unit)
     }
 
@@ -75,9 +72,6 @@ class MarkUnreadTest {
         testSubscriber.assertNoErrors()
         
         verify(messageRepo).markUnread(123L, 456L, 789L)
-        verify(notificationManager).update(123L)
-        verify(notificationManager).update(456L)
-        verify(notificationManager).update(789L)
         verify(updateBadge).buildObservable(Unit)
     }
 
@@ -94,7 +88,6 @@ class MarkUnreadTest {
         testSubscriber.assertNoErrors()
         
         verify(messageRepo).markUnread()
-        verify(notificationManager, never()).update(anyLong())
         verify(updateBadge).buildObservable(Unit)
     }
 
@@ -112,7 +105,6 @@ class MarkUnreadTest {
         testSubscriber.assertError(exception)
         testSubscriber.assertNotComplete()
         
-        verify(notificationManager, never()).update(anyLong())
         verify(updateBadge, never()).buildObservable(Unit)
     }
 
@@ -120,14 +112,13 @@ class MarkUnreadTest {
     fun `buildObservable should execute operations in correct order`() {
         // Given
         val threadIds = listOf(123L)
-        val inOrder = inOrder(messageRepo, notificationManager, updateBadge)
+        val inOrder = inOrder(messageRepo, updateBadge)
 
         // When
         markUnread.buildObservable(threadIds).test()
 
         // Then
         inOrder.verify(messageRepo).markUnread(123L)
-        inOrder.verify(notificationManager).update(123L)
         inOrder.verify(updateBadge).buildObservable(Unit)
     }
 }

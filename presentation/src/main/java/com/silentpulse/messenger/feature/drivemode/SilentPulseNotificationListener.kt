@@ -52,10 +52,22 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
     @Inject lateinit var messageRepo: MessageRepository
     @Inject lateinit var sttEngineFactory: SttEngineFactory
+    @Inject lateinit var microphone: MicrophoneArbiter
 
     // Voice command state machine
     private enum class ListenState { IDLE, READING, AWAITING_COMMAND, AWAITING_REPLY_TEXT }
     private var listenState = ListenState.IDLE
+        set(value) {
+            field = value
+            if (value == ListenState.IDLE) microphone.release(MicrophoneArbiter.User.DRIVE_MODE)
+        }
+    private class IncomingMessage(val sbn: StatusBarNotification, val sender: String, val text: String)
+    /** The latest message that arrived while the assistant was in a conversation. */
+    private var waitingMessage: IncomingMessage? = null
+    private val stopWaiting = Runnable { waitingMessage?.let { startReading(it, force = true) } }
+    private val microphoneListener: () -> Unit = {
+        if (microphone.holder == null) waitingMessage?.let { startReading(it) }
+    }
     private var pendingNotification: StatusBarNotification? = null
     /** Non-null while the confirm-before-send workflow is active. */
     private var confirmWorkflow: ConfirmSendWorkflow? = null
@@ -71,6 +83,8 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     private val MAX_VOICE_ATTEMPTS = 5
     /** Delay (ms) after TTS finishes before starting the microphone — prevents TTS echo bleed. */
     private val STT_START_DELAY_MS = 800L
+    /** How long a message waits for the assistant before it is read anyway. */
+    private val MAX_ASSISTANT_WAIT_MS = 60_000L
 
     // ── Persistent STT engine — avoids reloading the 488 MB model each time ──
     private var cachedSttEngine: SttEngine? = null
@@ -215,6 +229,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         super.onCreate()
         appComponent.inject(this)
         sInstance = this
+        microphone.addListener(microphoneListener)
         Timber.d("Drive Mode listener: onCreate")
         voiceInteractor = VoiceInteractor(applicationContext, onFailure = { stopReading() })
     }
@@ -281,6 +296,19 @@ class SilentPulseNotificationListener : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString()?.takeIf { it.isNotBlank() } ?: return
 
+        startReading(IncomingMessage(sbn, sender, text))
+    }
+
+    /** Reads [message] aloud, or waits for the assistant to finish its conversation first. */
+    private fun startReading(message: IncomingMessage, force: Boolean = false) {
+        if (!microphone.claim(MicrophoneArbiter.User.DRIVE_MODE, force)) {
+            if (waitingMessage == null) mainHandler.postDelayed(stopWaiting, MAX_ASSISTANT_WAIT_MS)
+            waitingMessage = message
+            return
+        }
+        mainHandler.removeCallbacks(stopWaiting)
+        waitingMessage = null
+        val sbn = message.sbn
         val appName = getAppName(sbn.packageName)
         Timber.d("Drive Mode: SPEAKING")
 
@@ -291,7 +319,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         listenState = ListenState.READING  // block duplicate notifications during TTS
         totalVoiceAttempts = 0  // reset for this new notification
 
-        val readAloud = "Message from $sender via $appName. $text"
+        val readAloud = "Message from ${message.sender} via $appName. ${message.text}"
         if (isVoiceReplyEnabled()) {
             // Pre-load STT engine while TTS speaks
             ensureSttEngine()
@@ -318,7 +346,11 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         super.onDestroy()
         sInstance = null
+        microphone.removeListener(microphoneListener)
+        mainHandler.removeCallbacksAndMessages(null)
+        waitingMessage = null
         stopListeningNow()
+        listenState = ListenState.IDLE
         // DriveModeMicService is persistent — do NOT stop it here
         cachedSttEngine?.shutdown()
         cachedSttEngine = null
@@ -819,6 +851,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         cachedSttEngine?.shutdown()
         cachedSttEngine = null
         // Reset all state machine variables.
+        waitingMessage = null
         pendingNotification = null
         confirmWorkflow?.reset()
         confirmWorkflow = null

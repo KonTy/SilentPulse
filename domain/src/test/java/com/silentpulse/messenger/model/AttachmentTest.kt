@@ -19,8 +19,8 @@
 package com.silentpulse.messenger.model
 
 import android.net.Uri
-import android.os.Build
 import androidx.core.view.inputmethod.InputContentInfoCompat
+import com.silentpulse.messenger.withSdkInt
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,11 +49,14 @@ class AttachmentTest {
         
         val attachment = Attachment.Image(uri = uri, inputContent = inputContent)
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            assertEquals(contentUri, attachment.getUri())
-        } else {
-            assertEquals(uri, attachment.getUri())
-        }
+        assertEquals(contentUri, withSdkInt(25) { attachment.getUri() })
+    }
+
+    @Test
+    fun `Image attachment should ignore inputContent uri below API 25`() {
+        val attachment = Attachment.Image(uri = uri, inputContent = inputContent)
+
+        assertEquals(uri, withSdkInt(24) { attachment.getUri() })
     }
 
     @Test
@@ -64,21 +67,20 @@ class AttachmentTest {
     }
 
     @Test
-    fun `Image attachment with inputContent should request permission`() {
+    fun `Image attachment should use inputContent uri when no uri provided`() {
         `when`(inputContent.contentUri).thenReturn(uri)
-        
+
         val attachment = Attachment.Image(inputContent = inputContent)
-        
-        // Verify we can get the uri
-        assertNotNull(attachment.getUri())
+
+        assertEquals(uri, withSdkInt(25) { attachment.getUri() })
     }
 
     @Test
-    fun `Contact attachment should be a valid type`() {
-        // This test assumes there's a Contact attachment type
-        // Adjust based on actual implementation
-        val attachment: Attachment = Attachment.Image(uri = uri)
-        
-        assertTrue(attachment is Attachment)
+    fun `Contact attachment should store vCard`() {
+        val attachment = Attachment.Contact("BEGIN:VCARD")
+
+        assertEquals("BEGIN:VCARD", attachment.vCard)
+        assertEquals(Attachment.Contact("BEGIN:VCARD"), attachment)
+        assertNotEquals(Attachment.Contact("END:VCARD"), attachment)
     }
 }

@@ -64,6 +64,7 @@ interface AppComponent {
     fun themePickerBuilder(): ThemePickerComponent.Builder
 
     fun sttEngineFactory(): com.silentpulse.messenger.feature.drivemode.SttEngineFactory
+    fun microphoneArbiter(): com.silentpulse.messenger.feature.drivemode.MicrophoneArbiter
     fun ttsEngineFactory(): com.silentpulse.messenger.feature.drivemode.TtsEngineFactory
     fun preferences(): Preferences
 

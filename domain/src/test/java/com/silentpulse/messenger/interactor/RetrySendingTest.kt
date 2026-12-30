@@ -26,6 +26,7 @@ import org.mockito.Mock
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.MockitoAnnotations
 
 class RetrySendingTest {
@@ -96,8 +97,8 @@ class RetrySendingTest {
         testObserver.assertNoValues()
         
         verify(messageRepo).markSending(messageId)
-        verify(messageRepo, never()).sendSms(org.mockito.ArgumentMatchers.any())
-        verify(messageRepo, never()).resendMms(org.mockito.ArgumentMatchers.any())
+        verify(messageRepo).getMessage(messageId)
+        verifyNoMoreInteractions(messageRepo) // Neither sendSms nor resendMms
     }
 
     @Test

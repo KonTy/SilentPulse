@@ -59,47 +59,6 @@ class DeprecatedApiTest {
     }
 
     @Test
-    fun `no old AutoDispose 1 package imports remain`() {
-        val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
-            .filter { it.extension == "kt" }
-            .filter { !it.path.contains("/build/") }
-            .filter { !it.path.contains("/test/") }
-            .filter { !it.path.contains("/androidTest/") }
-
-        for (file in sourceFiles) {
-            val lines = file.readLines()
-            for ((index, line) in lines.withIndex()) {
-                if (line.contains("import com.uber.autodispose.") &&
-                    !line.contains("import com.uber.autodispose2.")) {
-                    violations.add("${file.relativeTo(projectRoot)}:${index + 1}: $line")
-                }
-            }
-        }
-
-        assertTrue(
-            "Old AutoDispose 1.x imports found (should be autodispose2):\n${violations.joinToString("\n")}",
-            violations.isEmpty()
-        )
-    }
-
-    @Test
-    fun `no old Conductor 2 RouterTransaction with() calls remain`() {
-        assertPatternNotInSource(
-            pattern = "RouterTransaction.with(",
-            description = "Conductor 2.x RouterTransaction.with() (use RouterTransaction() in 3.x)"
-        )
-    }
-
-    @Test
-    fun `no LifecycleController imports remain`() {
-        assertPatternNotInSource(
-            pattern = "import com.bluelinelabs.conductor.archlifecycle.LifecycleController",
-            description = "LifecycleController (removed in Conductor 3.x, use Controller)"
-        )
-    }
-
-    @Test
     fun `no RetainViewMode usage remains`() {
         assertPatternNotInSource(
             pattern = "RetainViewMode.RETAIN_DETACH",

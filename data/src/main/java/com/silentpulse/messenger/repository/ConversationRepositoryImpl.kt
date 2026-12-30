@@ -195,6 +195,16 @@ class ConversationRepositoryImpl @Inject constructor(
                 .findFirst()
     }
 
+    override fun getUnmanagedConversation(threadId: Long): Conversation? {
+        return Realm.getDefaultInstance().use { realm ->
+            realm.refresh()
+            realm.where(Conversation::class.java)
+                    .equalTo("id", threadId)
+                    .findFirst()
+                    ?.let(realm::copyFromRealm)
+        }
+    }
+
     override fun getConversations(vararg threadIds: Long): RealmResults<Conversation> {
         return Realm.getDefaultInstance()
                 .where(Conversation::class.java)
@@ -265,7 +275,7 @@ class ConversationRepositoryImpl @Inject constructor(
     }
 
     override fun getOrCreateConversation(threadId: Long): Conversation? {
-        return getConversation(threadId) ?: getConversationFromCp(threadId)
+        return getUnmanagedConversation(threadId) ?: getConversationFromCp(threadId)
     }
 
     override fun getOrCreateConversation(address: String): Conversation? {
@@ -280,13 +290,7 @@ class ConversationRepositoryImpl @Inject constructor(
         return (getThreadId(addresses) ?: tryOrNull { TelephonyCompat.getOrCreateThreadId(context, addresses.toSet()) })
                 ?.takeIf { threadId -> threadId != 0L }
                 ?.let { threadId ->
-                    Realm.getDefaultInstance().use { realm ->
-                        realm.refresh()
-                        realm.where(Conversation::class.java)
-                                .equalTo("id", threadId)
-                                .findFirst()
-                                ?.let(realm::copyFromRealm)
-                    } ?: getConversationFromCp(threadId)
+                    getOrCreateConversation(threadId)
                 }
     }
 

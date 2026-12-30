@@ -47,6 +47,9 @@ interface ConversationRepository {
 
     fun getConversation(threadId: Long): Conversation?
 
+    /** A copy that holds no database connection open. Use this outside the main thread. */
+    fun getUnmanagedConversation(threadId: Long): Conversation?
+
     /**
      * Returns all conversations with an id in [threadIds]
      */

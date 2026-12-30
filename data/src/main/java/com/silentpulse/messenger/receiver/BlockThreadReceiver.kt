@@ -41,7 +41,7 @@ class BlockThreadReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val threadId = intent.getLongExtra("threadId", 0)
-        val conversation = conversationRepo.getConversation(threadId) ?: return pendingResult.finish()
+        val conversation = conversationRepo.getUnmanagedConversation(threadId) ?: return pendingResult.finish()
         val blockingManager = prefs.blockingManager.get()
 
         blockingClient

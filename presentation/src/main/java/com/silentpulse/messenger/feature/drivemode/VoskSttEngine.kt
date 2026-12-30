@@ -1,15 +1,8 @@
 package com.silentpulse.messenger.feature.drivemode
 
-import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import kotlinx.coroutines.*
+import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
 import org.json.JSONObject
 import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
-import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
 import java.io.File
 
 /**
@@ -22,148 +15,63 @@ import java.io.File
  * Model: vosk-model-small-en-us-0.15 (~40 MB) at [modelPath].
  * Expected latency: <1 second for short commands.
  */
-class VoskSttEngine(
-    private val context: Context,
-    private val modelPath: String
-) : SttEngine {
+class VoskSttEngine(private val modelPath: String) : SttEngine {
+    private class ModelLoadException(cause: Throwable) : Exception(cause)
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var model: Model? = null
-    private var speechService: SpeechService? = null
-    private var recognizer: Recognizer? = null
-    @Volatile private var listening = false
+    /** Only touched by a listening session, or once the last one has finished. */
+    @Volatile private var model: Model? = null
+    private var listener: VoskListener<String>? = null
 
     override fun startListening(onResult: (String) -> Unit, onError: (String) -> Unit) {
-        if (modelPath.isBlank()) {
-            Timber.e("VoskSTT: model path is blank")
-            onError("vosk_no_model_path")
-            return
-        }
-
-        val modelDir = File(modelPath)
-        if (!modelDir.exists() || !modelDir.isDirectory) {
-            Timber.e("VoskSTT: model directory not found")
-            onError("vosk_model_not_found")
-            return
-        }
-
-        // Load model if not loaded yet
-        if (model == null) {
-            try {
-                VoskPrivacy.disableNativeLogging()
-                Timber.d("VoskSTT: loading local model")
-                model = Model(modelPath)
-                Timber.d("VoskSTT: model loaded")
-            } catch (t: Throwable) {
-                // UnsatisfiedLinkError (JNA incompatibility) extends Error, not Exception
-                Timber.e("VoskSTT: failed to load model")
-                onError("vosk_model_load_failed")
-                return
+        if (modelPath.isBlank()) return onError("vosk_no_model_path")
+        if (!File(modelPath).isDirectory) return onError("vosk_model_not_found")
+        stopListening()
+        val previous = listener
+        listener = VoskListener(
+            model = {
+                previous?.join()
+                model ?: loadModel().also { model = it }
+            },
+            timeoutMs = TIMEOUT_MS,
+            interpret = { json, _ -> JSONObject(json).optString("text").trim() },
+            onEnd = { outcome ->
+                when (outcome) {
+                    is VoskListener.Outcome.Heard ->
+                        if (outcome.result.isEmpty()) onError("no_match") else onResult(outcome.result)
+                    is VoskListener.Outcome.TimedOut -> onError("speech_timeout")
+                    is VoskListener.Outcome.Failed -> {
+                        Timber.e("VoskSTT: listening failed")
+                        onError(if (outcome.cause is ModelLoadException) "vosk_model_load_failed" else "vosk_error")
+                    }
+                }
             }
-        }
-
-        try {
-            stopListeningInternal()
-
-            val recognizer = Recognizer(model, 16000.0f)
-            this.recognizer = recognizer
-            val service = SpeechService(recognizer, 16000.0f)
-            speechService = service
-            listening = true
-
-            service.startListening(object : RecognitionListener {
-                override fun onPartialResult(hypothesis: String?) {}
-
-                override fun onResult(hypothesis: String?) {
-                    if (!listening) return
-                    listening = false
-                    if (hypothesis == null) {
-                        mainHandler.post { onError("no_match") }
-                        return
-                    }
-                    try {
-                        val json = JSONObject(hypothesis)
-                        val text = json.optString("text", "").trim()
-                        Timber.d("VoskSTT: result received")
-                        if (text.isNotBlank()) {
-                            mainHandler.post { onResult(text) }
-                        } else {
-                            mainHandler.post { onError("no_match") }
-                        }
-                    } catch (e: Exception) {
-                        Timber.e("VoskSTT: failed to parse result")
-                        mainHandler.post { onError("vosk_parse_error") }
-                    }
-                }
-
-                override fun onFinalResult(hypothesis: String?) {
-                    if (!listening) return
-                    listening = false
-                    if (hypothesis == null) {
-                        mainHandler.post { onError("no_match") }
-                        return
-                    }
-                    try {
-                        val json = JSONObject(hypothesis)
-                        val text = json.optString("text", "").trim()
-                        Timber.d("VoskSTT: final result received")
-                        if (text.isNotBlank()) {
-                            mainHandler.post { onResult(text) }
-                        } else {
-                            mainHandler.post { onError("no_match") }
-                        }
-                    } catch (e: Exception) {
-                        Timber.e("VoskSTT: failed to parse final result")
-                        mainHandler.post { onError("vosk_parse_error") }
-                    }
-                }
-
-                override fun onError(exception: Exception?) {
-                    listening = false
-                    Timber.e("VoskSTT: recognition error")
-                    mainHandler.post { onError("vosk_error") }
-                }
-
-                override fun onTimeout() {
-                    listening = false
-                    Timber.d("VoskSTT: timeout")
-                    mainHandler.post { onError("speech_timeout") }
-                }
-            }, TIMEOUT_MS)
-
-            Timber.d("VoskSTT: listening started")
-        } catch (e: Exception) {
-            Timber.e("VoskSTT: failed to start listening")
-            stopListeningInternal()
-            onError("vosk_error")
-        }
+        ).also { it.start() }
     }
 
     override fun stopListening() {
-        stopListeningInternal()
+        listener?.cancel()
     }
 
     override fun shutdown() {
-        stopListeningInternal()
-        model?.close()
-        model = null
+        stopListening()
+        val close = {
+            model?.close()
+            model = null
+        }
+        listener?.whenFinished(close) ?: close()
+        listener = null
     }
 
-    private fun stopListeningInternal() {
-        listening = false
-        // The service keeps reading the microphone after a result, so it must always be stopped before release
-        try {
-            speechService?.stop()
-        } catch (_: Exception) {}
-        try {
-            speechService?.shutdown()
-        } catch (_: Exception) {}
-        speechService = null
-        recognizer?.close()
-        recognizer = null
+    private fun loadModel(): Model = try {
+        VoskPrivacy.disableNativeLogging()
+        Model(modelPath)
+    } catch (e: Exception) {
+        throw ModelLoadException(e)
+    } catch (e: LinkageError) {
+        throw ModelLoadException(e)
     }
 
     private companion object {
-        const val TIMEOUT_MS = 30_000
+        const val TIMEOUT_MS = 30_000L
     }
 }

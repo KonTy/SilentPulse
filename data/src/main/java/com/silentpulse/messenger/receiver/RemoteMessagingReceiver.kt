@@ -52,7 +52,7 @@ class RemoteMessagingReceiver : BroadcastReceiver() {
         val subId = subscriptionManager.activeSubscriptionInfoList
                 .firstOrNull { it.subscriptionId == lastMessage?.subId }
                 ?.subscriptionId ?: -1
-        val addresses = conversationRepo.getConversation(threadId)?.recipients?.map { it.address } ?: return
+        val addresses = conversationRepo.getUnmanagedConversation(threadId)?.recipients?.map { it.address } ?: return
 
         val pendingRepository = goAsync()
         sendMessage.execute(SendMessage.Params(subId, threadId, addresses, body)) { pendingRepository.finish() }

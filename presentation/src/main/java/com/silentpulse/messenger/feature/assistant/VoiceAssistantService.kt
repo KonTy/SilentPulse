@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import com.silentpulse.messenger.feature.drivemode.MicrophoneArbiter
 import com.silentpulse.messenger.feature.drivemode.SpeechLog as Log
 import com.silentpulse.messenger.feature.drivemode.SpeechFailure
 import com.silentpulse.messenger.feature.drivemode.AndroidTtsEngine
@@ -108,6 +109,16 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     /** Changes whenever listening for a command ends, so that late results from it are ignored. */
     private var commandToken = 0
     private var wakeWordFailures = 0
+    private val microphone by lazy { appComponent.microphoneArbiter() }
+    /** True between conversations, also while the wake word cannot be heard because Drive Mode is talking. */
+    private var waitingForWakeWord = false
+    private val microphoneListener: () -> Unit = {
+        when (microphone.holder) {
+            MicrophoneArbiter.User.DRIVE_MODE -> yieldToDriveMode()
+            null -> if (waitingForWakeWord) startWakeWordDetection()
+            MicrophoneArbiter.User.ASSISTANT -> Unit
+        }
+    }
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key?.startsWith("drivemode_stt") == true || key?.startsWith("drivemode_vosk") == true ||
             key?.startsWith("drivemode_whisper") == true) {
@@ -309,6 +320,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
         WidgetPrefs.getPrefs(this).registerOnSharedPreferenceChangeListener(settingsListener)
+        microphone.addListener(microphoneListener)
         initSttEngine()
         initVoskModel()
     }
@@ -443,6 +455,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         Log.d(TAG, "onDestroy()")
         destroyed = true
+        microphone.removeListener(microphoneListener)
+        stopCommand()
         cancelCompanionInteraction()
         // Cancel all pending postDelayed callbacks (error retries, etc.) before
         // any async engine teardown so they cannot re-enter after destroy.
@@ -452,19 +466,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         WidgetPrefs.getPrefs(this).unregisterOnSharedPreferenceChangeListener(settingsListener)
         WidgetPrefs.broadcastStateChanged(this)
         DriveModeWidgetProvider.refreshAll(this)
-        isListening = false
-        // Hard-reset all in-flight state
-        confirmWorkflow?.reset()
-        confirmWorkflow = null
-        notifReaderActive = false
-        notifReaderAwaitingReply = false
-        notifReaderList = emptyList()
-        smsReadingList = emptyList()
-        outlookReadingActive = false
         // Tear down all engines — WebViews, STT, wake-word, TTS
         wakeWordDetector?.destroy()
         wakeWordDetector = null
-        sttEngine?.stopListening()
         sttEngine?.shutdown()
         sttEngine = null
         voiceInteractor.destroy()
@@ -486,29 +490,44 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             onModelReady = {
                 if (destroyed) return@init
                 Log.d(TAG, "Vosk model ready")
-                voskModelReady = true
-                maybeStartListening()
+                if (wakeWordDetector?.canHearWakeWord() == false) reportWakeWordFailure("wake_word_unknown") else {
+                    voskModelReady = true
+                    maybeStartListening()
+                }
             },
             onModelError = {
                 if (destroyed) return@init
                 Log.e(TAG, "Vosk model failed")
-                speechFailure = "wake_word_unavailable"
-                refreshAssistantNotification()
-                speak(SpeechFailure.message("wake_word_unavailable"))
+                reportWakeWordFailure("wake_word_unavailable")
             }
         )
     }
+    private fun reportWakeWordFailure(code: String) {
+        speechFailure = code
+        refreshAssistantNotification()
+        speak(SpeechFailure.message(code))
+    }
     // ── Phase 1: Vosk keyword spotter (silent, no beeps, low CPU) ───────────
     private fun startWakeWordDetection() {
+        waitingForWakeWord = false
+        microphone.release(MicrophoneArbiter.User.ASSISTANT)
         if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
+        waitingForWakeWord = true
+        if (microphone.holder != null) return
         Log.d(TAG, "Starting Vosk wake word detection")
         wakeWordDetector?.start(
-            onDetected = {
-                if (destroyed) return@start
-                Log.d(TAG, "Wake word detected — switching to STT")
+            onDetected = { detection ->
+                if (destroyed || !beginConversation()) return@start
                 wakeWordFailures = 0
-                // Give an immediate audio cue so user knows to speak their command.
-                speak("Yes?") { startSttOneShot() }
+                sttRetryCount = 0
+                if (detection.command != null) {
+                    Log.d(TAG, "Wake word detected together with a command")
+                    routeCommand(detection.command)
+                } else {
+                    Log.d(TAG, "Wake word detected — switching to STT")
+                    // Give an immediate audio cue so user knows to speak their command.
+                    speak("Yes?") { startSttOneShot() }
+                }
             },
             onError = {
                 if (destroyed) return@start
@@ -520,7 +539,24 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             }
         )
     }
-    private val retryWakeWord = Runnable { if (!isListening) startWakeWordDetection() }
+    private val retryWakeWord = Runnable { if (waitingForWakeWord) startWakeWordDetection() }
+
+    /** Returns false when Drive Mode is talking to the user. The wake word is then heard again afterwards. */
+    private fun beginConversation(): Boolean {
+        waitingForWakeWord = !microphone.claim(MicrophoneArbiter.User.ASSISTANT)
+        return !waitingForWakeWord
+    }
+
+    private fun yieldToDriveMode() {
+        mainHandler.removeCallbacks(retryWakeWord)
+        wakeWordDetector?.stop()
+        if (waitingForWakeWord) return
+        // Drive Mode only takes over from a conversation that has gone on for too long
+        cancelCompanionInteraction()
+        stopCommand()
+        voiceInteractor.interrupt()
+        waitingForWakeWord = true
+    }
 
     /** Ends command recognition and every unfinished conversation, so the next command starts afresh. */
     private fun stopCommand() {
@@ -538,6 +574,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         outlookReadingActive = false
         outlookAwaitingReply = false
         outlookAwaitingForward = false
+        waitingForWakeWord = false
+        microphone.release(MicrophoneArbiter.User.ASSISTANT)
     }
     private fun resumeWakeWord() {
         if (destroyed || !voiceInteractor.isReady || !voskModelReady || speechFailure != null) return
@@ -557,6 +595,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             speak("Speech recognition unavailable.") { resumeWakeWord() }
             return
         }
+        if (!beginConversation()) return
         wakeWordDetector?.stop()
         mainHandler.removeCallbacks(retryWakeWord)
         isListening = true
@@ -614,9 +653,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
                 } else {
                     Log.e(TAG, "STT unavailable — waiting for user to correct settings")
                     speechFailure = errorCode
-                    wakeWordDetector?.stop()
-                    confirmWorkflow?.reset()
-                    confirmWorkflow = null
+                    stopCommand()
                     cancelCompanionInteraction()
                     refreshAssistantNotification()
                     SpeechFailure.show(this@VoiceAssistantService, errorCode)

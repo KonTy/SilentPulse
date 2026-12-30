@@ -25,7 +25,7 @@ not a list of features already implemented in SilentPulse.
 
 ### Wake word
 
-Say **"Bubblegum"** (or the word you choose in the assistant's settings) at any time while the assistant is running, on its own or before other words, then wait for "Yes?" before giving your command. After a restart on Android 14 or later, open SilentPulse once to start listening again. The Vosk on-device keyword spotter hears it silently (zero beeps, minimal CPU). The mic then hands off to Android's on-device Speech Recognizer and plays a single beep so you know it is ready.
+Say **"Bubblegum"** (or the word you choose in the assistant's settings) at any time while the assistant is running, on its own or together with your command, as in "Bubblegum, what's the weather?". If it answers "Yes?", it only heard the word, so give your command then. After a restart on Android 14 or later, open SilentPulse once to start listening again. The Vosk on-device keyword spotter hears it silently (zero beeps, minimal CPU). The mic then hands off to Android's on-device Speech Recognizer and plays a single beep so you know it is ready.
 
 ### Supported voice commands
 

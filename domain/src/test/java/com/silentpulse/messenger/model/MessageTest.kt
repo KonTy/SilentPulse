@@ -18,13 +18,17 @@
  */
 package com.silentpulse.messenger.model
 
+import android.content.ContentUris
+import android.net.Uri
 import android.provider.Telephony
+import com.silentpulse.messenger.withStaticField
 import io.realm.RealmList
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
 import org.mockito.Mockito.`when`
 import org.mockito.junit.MockitoJUnitRunner
 
@@ -141,8 +145,6 @@ class MessageTest {
     @Test
     fun `getSummary should include subject for MMS`() {
         val part = mock(MmsPart::class.java).apply {
-            `when`(type).thenReturn("text/plain")
-            `when`(text).thenReturn("MMS body")
             `when`(getSummary()).thenReturn("MMS body")
         }
         mmsMessage.parts = RealmList(part)
@@ -313,16 +315,31 @@ class MessageTest {
     @Test
     fun `getUri should return SMS content URI`() {
         smsMessage.contentId = 123
-        val uri = smsMessage.getUri()
-        assertTrue(uri.toString().contains("sms"))
-        assertTrue(uri.toString().contains("123"))
+        assertEquals("content://sms/123", getUriString(smsMessage))
     }
 
     @Test
     fun `getUri should return MMS content URI`() {
         mmsMessage.contentId = 456
-        val uri = mmsMessage.getUri()
-        assertTrue(uri.toString().contains("mms"))
-        assertTrue(uri.toString().contains("456"))
+        assertEquals("content://mms/456", getUriString(mmsMessage))
+    }
+
+    private fun getUriString(message: Message): String {
+        val smsUri = mockUri("content://sms")
+        val mmsUri = mockUri("content://mms")
+
+        return mockStatic(ContentUris::class.java) { invocation ->
+            mockUri("${invocation.arguments[0]}/${invocation.arguments[1]}")
+        }.use {
+            withStaticField(Telephony.Sms::class.java, "CONTENT_URI", smsUri) {
+                withStaticField(Telephony.Mms::class.java, "CONTENT_URI", mmsUri) {
+                    message.getUri().toString()
+                }
+            }
+        }
+    }
+
+    private fun mockUri(value: String): Uri = mock(Uri::class.java) { invocation ->
+        if (invocation.method.name == "toString") value else null
     }
 }

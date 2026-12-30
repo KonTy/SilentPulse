@@ -97,8 +97,9 @@ class WhisperContext(private val modelPath: String) : Closeable {
     val systemInfo: String
         get() = WhisperLib.getSystemInfo()
 
+    /** The model is freed only after a transcription that is still running. */
     override fun close() {
-        WhisperLib.freeContext(nativePtr)
+        inferenceDispatcher.executor.execute { WhisperLib.freeContext(nativePtr) }
         inferenceDispatcher.close()
     }
 

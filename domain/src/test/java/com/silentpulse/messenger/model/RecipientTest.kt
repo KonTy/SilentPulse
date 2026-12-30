@@ -18,11 +18,14 @@
  */
 package com.silentpulse.messenger.model
 
+import android.telephony.PhoneNumberUtils
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mockStatic
 import org.mockito.junit.MockitoJUnitRunner
+import java.util.Locale
 
 @RunWith(MockitoJUnitRunner::class)
 class RecipientTest {
@@ -34,10 +37,20 @@ class RecipientTest {
         recipient = Recipient()
     }
 
+    private fun getDisplayName(formattedNumber: String?): String {
+        return mockStatic(PhoneNumberUtils::class.java).use { utils ->
+            utils.`when`<String?> {
+                PhoneNumberUtils.formatNumber(recipient.address, Locale.getDefault().country)
+            }.thenReturn(formattedNumber)
+
+            recipient.getDisplayName()
+        }
+    }
+
     @Test
     fun `recipient should have default values`() {
         assertEquals(0L, recipient.id)
-        assertNull(recipient.address)
+        assertEquals("", recipient.address)
         assertNull(recipient.contact)
     }
 
@@ -53,30 +66,38 @@ class RecipientTest {
     }
 
     @Test
-    fun `getDisplayName should return address when contact is null`() {
+    fun `getDisplayName should return formatted address when contact is null`() {
         recipient.contact = null
         recipient.address = "1234567890"
-        
-        assertEquals("1234567890", recipient.getDisplayName())
+
+        assertEquals("(123) 456-7890", getDisplayName(formattedNumber = "(123) 456-7890"))
     }
 
     @Test
-    fun `getDisplayName should return address when contact name is empty`() {
-        val contact = Contact().apply {
-            name = ""
-        }
-        recipient.contact = contact
+    fun `getDisplayName should return formatted address when contact name is blank`() {
         recipient.address = "1234567890"
-        
-        assertEquals("1234567890", recipient.getDisplayName())
+
+        recipient.contact = Contact(name = "")
+        assertEquals("(123) 456-7890", getDisplayName(formattedNumber = "(123) 456-7890"))
+
+        recipient.contact = Contact(name = "   ")
+        assertEquals("(123) 456-7890", getDisplayName(formattedNumber = "(123) 456-7890"))
     }
 
     @Test
-    fun `getDisplayName should return empty when both contact and address are null`() {
+    fun `getDisplayName should return raw address when it can't be formatted`() {
         recipient.contact = null
-        recipient.address = null
-        
-        assertEquals("", recipient.getDisplayName())
+        recipient.address = "INFO"
+
+        assertEquals("INFO", getDisplayName(formattedNumber = null))
+    }
+
+    @Test
+    fun `getDisplayName should return empty when contact is null and address is empty`() {
+        recipient.contact = null
+        recipient.address = ""
+
+        assertEquals("", getDisplayName(formattedNumber = null))
     }
 
     @Test

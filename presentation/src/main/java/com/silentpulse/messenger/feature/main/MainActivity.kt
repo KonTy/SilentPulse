@@ -208,7 +208,7 @@ class MainActivity : QkThemedActivity(), MainView {
 
         prefs.menuLayout.asObservable()
                 .autoDispose(scope(Lifecycle.Event.ON_DESTROY))
-                .subscribe { saved -> showMenu(MenuLayout.decode(saved)) }
+                .subscribe { saved -> showMenu(MenuLayout.decode(saved).fitting(resources.configuration.screenWidthDp)) }
 
         // These theme attributes don't apply themselves on API 21
         if (Build.VERSION.SDK_INT <= 22) {

@@ -19,6 +19,7 @@
 package com.silentpulse.messenger.interactor
 
 import android.net.Uri
+import com.f2prateek.rx.preferences2.Preference
 import com.silentpulse.messenger.blocking.BlockingClient
 import com.silentpulse.messenger.manager.ActiveConversationManager
 import com.silentpulse.messenger.manager.NotificationManager
@@ -31,13 +32,10 @@ import com.silentpulse.messenger.util.Preferences
 import io.reactivex.Single
 import org.junit.Before
 import org.junit.Test
-import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mock
 import org.mockito.Mockito.`when`
-import org.mockito.Mockito.any
-import org.mockito.Mockito.eq
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.MockitoAnnotations
@@ -55,8 +53,8 @@ class ReceiveMmsTest {
     @Mock private lateinit var uri: Uri
     @Mock private lateinit var message: Message
     @Mock private lateinit var conversation: Conversation
-    @Mock private lateinit var dropPref: com.silentpulse.messenger.util.Preferences.Preference<Boolean>
-    @Mock private lateinit var blockingManagerPref: com.silentpulse.messenger.util.Preferences.Preference<Int>
+    @Mock private lateinit var dropPref: Preference<Boolean>
+    @Mock private lateinit var blockingManagerPref: Preference<Int>
 
     private lateinit var receiveMms: ReceiveMms
 
@@ -88,10 +86,10 @@ class ReceiveMmsTest {
         `when`(conversation.blocked).thenReturn(false)
         `when`(conversation.archived).thenReturn(false)
         `when`(activeConversationManager.getActiveConversation()).thenReturn(0L)
-        `when`(syncManager.syncMessage(any())).thenReturn(message)
-        `when`(blockingClient.shouldBlock(anyString())).thenReturn(Single.just(BlockingClient.Action.Allow))
+        `when`(syncManager.syncMessage(uri)).thenReturn(message)
+        `when`(blockingClient.shouldBlock(anyString())).thenReturn(Single.just(BlockingClient.Action.DoNothing))
         `when`(conversationRepo.getOrCreateConversation(anyLong())).thenReturn(conversation)
-        `when`(updateBadge.buildObservable(any())).thenReturn(io.reactivex.Flowable.just(Unit))
+        `when`(updateBadge.buildObservable(Unit)).thenReturn(io.reactivex.Flowable.just(Unit))
     }
 
     @Test
@@ -112,7 +110,7 @@ class ReceiveMmsTest {
     @Test
     fun `invalid URI should be handled gracefully`() {
         // Arrange
-        `when`(syncManager.syncMessage(any())).thenReturn(null)
+        `when`(syncManager.syncMessage(uri)).thenReturn(null)
 
         // Act
         val testObserver = receiveMms.buildObservable(uri).test()
@@ -131,7 +129,7 @@ class ReceiveMmsTest {
     fun `blocked sender with drop enabled should delete message`() {
         // Arrange
         `when`(blockingClient.shouldBlock(anyString()))
-            .thenReturn(Single.just(BlockingClient.Action.Block(0, "Blocked")))
+            .thenReturn(Single.just(BlockingClient.Action.Block("Blocked")))
         `when`(dropPref.get()).thenReturn(true)
 
         // Act
@@ -150,7 +148,7 @@ class ReceiveMmsTest {
     fun `blocked sender with drop disabled should mark as blocked`() {
         // Arrange
         `when`(blockingClient.shouldBlock(anyString()))
-            .thenReturn(Single.just(BlockingClient.Action.Block(0, "Blocked")))
+            .thenReturn(Single.just(BlockingClient.Action.Block("Blocked")))
         `when`(dropPref.get()).thenReturn(false)
 
         // Act
@@ -161,7 +159,7 @@ class ReceiveMmsTest {
         testObserver.assertNoErrors()
         
         verify(messageRepo).markRead(1L)
-        verify(conversationRepo).markBlocked(eq(listOf(1L)), anyInt(), eq("Blocked"))
+        verify(conversationRepo).markBlocked(listOf(1L), 0, "Blocked")
         verify(messageRepo, never()).deleteMessages(anyLong())
     }
 

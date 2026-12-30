@@ -41,4 +41,14 @@ class MenuLayoutTest {
         }
         assertEquals(MenuEntry.entries[5], MenuLayout.decode(MenuEntry.entries.joinToString(",") + "|").more.first())
     }
+
+    @Test
+    fun `icons that do not fit a narrow screen move to the menu`() {
+        val layout = MenuLayout.DEFAULT
+        assertEquals(layout, layout.fitting(288))
+        val narrow = layout.fitting(240)
+        assertEquals(layout.bar.take(4), narrow.bar)
+        assertEquals(layout.bar.drop(4) + layout.more, narrow.more)
+        assertTrue(layout.fitting(40).bar.isEmpty())
+    }
 }

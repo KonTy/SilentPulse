@@ -42,38 +42,44 @@ class PendingIntentFlagsTest {
     }
 
     @Test
-    fun `all getPendingIntent calls include immutability flag`() {
-        assertPendingIntentFlagsPresent("getPendingIntent")
+    fun `all TaskStackBuilder calls include immutability flag`() {
+        assertFlagsPresent(Regex("""\w*[sS]tackBuilder\w*\s*\.\s*getPendingIntent\("""))
     }
 
-    private fun assertPendingIntentFlagsPresent(methodName: String) {
+    private fun assertPendingIntentFlagsPresent(methodName: String) =
+        assertFlagsPresent(Regex("""PendingIntent\s*\.\s*$methodName\("""))
+
+    /** Checks all arguments of each call, however many lines they take. */
+    private fun assertFlagsPresent(call: Regex) {
         val violations = mutableListOf<String>()
-        val sourceFiles = projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
+        projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
             .filter { it.extension in listOf("kt", "java") }
             .filter { !it.path.contains("/test/") }
             .filter { !it.path.contains("/androidTest/") }
             .filter { !it.path.contains("/build/") }
-
-        for (file in sourceFiles) {
-            val lines = file.readLines()
-            for ((index, line) in lines.withIndex()) {
-                if (line.contains("$methodName(") && line.contains("PendingIntent")) {
-                    // Check this line and surrounding lines for FLAG_IMMUTABLE or FLAG_MUTABLE
-                    val context = lines.subList(
-                        maxOf(0, index - 2),
-                        minOf(lines.size, index + 3)
-                    ).joinToString("\n")
-
-                    if (!context.contains("FLAG_IMMUTABLE") && !context.contains("FLAG_MUTABLE")) {
-                        violations.add("${file.relativeTo(projectRoot)}:${index + 1}: $methodName missing FLAG_IMMUTABLE/FLAG_MUTABLE")
+            .forEach { file ->
+                val source = file.readText()
+                call.findAll(source).forEach { match ->
+                    val arguments = argumentsAt(source, match.range.last)
+                    if ("FLAG_IMMUTABLE" !in arguments && "FLAG_MUTABLE" !in arguments) {
+                        val line = source.substring(0, match.range.first).count { it == '\n' } + 1
+                        violations.add("${file.relativeTo(projectRoot)}:$line: ${match.value} missing FLAG_IMMUTABLE/FLAG_MUTABLE")
                     }
                 }
             }
-        }
 
         assertTrue(
             "PendingIntent calls missing immutability flags:\n${violations.joinToString("\n")}",
             violations.isEmpty()
         )
+    }
+
+    private fun argumentsAt(source: String, open: Int): String {
+        var depth = 0
+        for (index in open until source.length) {
+            if (source[index] == '(') depth++
+            if (source[index] == ')' && --depth == 0) return source.substring(open, index)
+        }
+        return source.substring(open)
     }
 }
