@@ -6,7 +6,7 @@ import com.silentpulse.messenger.feature.assistant.WebAiSearchScraper.Source
 object WebQuestion {
     sealed class Request {
         data class Ask(val source: Source, val question: String) : Request()
-        data class Clear(val source: Source) : Request()
+        data class Clear(val sources: List<Source>) : Request()
         object NewConversation : Request()
     }
 
@@ -14,7 +14,7 @@ object WebQuestion {
     private val sources = mapOf("brave" to Source.LEO, "bing" to Source.BING, "being" to Source.BING)
 
     private val clear = Regex(
-        "(?:please )?(?:(?:clear|delete|reset|erase)(?: (?:the|my|your|all|session|history|cookies|chat|data|conversation))*" +
+        "(?:please )?(?:(?:clear|delete|reset|erase)(?: (?:the|my|your|all|everything|session|history|cookies|chat|data|conversation))*" +
             "|(?:start )?(?:a )?(?:new|fresh) (?:session|chat|conversation)|start fresh|fresh)"
     )
 
@@ -22,7 +22,7 @@ object WebQuestion {
         Regex("(?:please )?(?:(?:start |begin )?(?:a )?(?:new|fresh) (?:conversation|chat|topic)|start over)")
 
     private val clearHistory = Regex(
-        "(?:please )?(?:clear|delete|erase)(?: all)?(?: (?:my|the))?(?: (?:web|search|chat|conversation))? (?:history|cookies|conversations?)"
+        "(?:please )?(?:clear|delete|erase) (?:everything|(?:all )?(?:(?:my|the) )?(?:(?:web|search|chat|conversation) )?(?:history|cookies|conversations?))"
     )
 
     private val openings = Regex(
@@ -39,12 +39,12 @@ object WebQuestion {
         val words = command.trim()
         val lower = words.lowercase().trimEnd('.')
         if (newConversation.matches(lower)) return Request.NewConversation
-        if (clearHistory.matches(lower)) return Request.Clear(Source.LEO)
+        if (clearHistory.matches(lower)) return Request.Clear(Source.values().toList())
         val source = sources[words.substringBefore(' ').trimEnd(',').lowercase()] ?: return null
         val question = words.substringAfter(' ', "").trim()
         return when {
             question.isEmpty() -> null
-            clear.matches(question.lowercase().trimEnd('.')) -> Request.Clear(source)
+            clear.matches(question.lowercase().trimEnd('.')) -> Request.Clear(listOf(source))
             else -> Request.Ask(source, question)
         }
     }

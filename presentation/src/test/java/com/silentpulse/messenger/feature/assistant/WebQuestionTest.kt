@@ -20,9 +20,9 @@ class WebQuestionTest {
 
     @Test
     fun `only a plain request clears the session`() {
-        assertEquals(Request.Clear(Source.LEO), WebQuestion.addressed("brave clear"))
-        assertEquals(Request.Clear(Source.LEO), WebQuestion.addressed("brave new session"))
-        assertEquals(Request.Clear(Source.BING), WebQuestion.addressed("bing delete cookies"))
+        assertEquals(Request.Clear(listOf(Source.LEO)), WebQuestion.addressed("brave clear"))
+        assertEquals(Request.Clear(listOf(Source.LEO)), WebQuestion.addressed("brave new session"))
+        assertEquals(Request.Clear(listOf(Source.BING)), WebQuestion.addressed("bing delete cookies"))
         assertEquals(Request.Ask(Source.LEO, "how do i delete my account"), WebQuestion.addressed("brave how do i delete my account"))
         assertEquals(Request.Ask(Source.LEO, "clear skies tonight"), WebQuestion.addressed("brave clear skies tonight"))
     }
@@ -31,8 +31,8 @@ class WebQuestionTest {
     fun `starts a new conversation or erases the old ones`() {
         listOf("new conversation", "Start a new conversation.", "start over", "new chat")
             .forEach { assertEquals(it, Request.NewConversation, WebQuestion.addressed(it)) }
-        listOf("clear history", "clear my history", "delete all cookies", "clear the conversation")
-            .forEach { assertEquals(it, Request.Clear(Source.LEO), WebQuestion.addressed(it)) }
+        listOf("delete everything", "clear history", "clear my history", "delete all cookies", "clear the conversation")
+            .forEach { assertEquals(it, Request.Clear(listOf(Source.LEO, Source.BING)), WebQuestion.addressed(it)) }
         listOf("history of rome", "clear notifications", "delete", "start over the counter app")
             .forEach { assertNull(it, WebQuestion.addressed(it)) }
     }

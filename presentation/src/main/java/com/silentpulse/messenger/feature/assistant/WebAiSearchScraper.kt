@@ -1,6 +1,8 @@
 package com.silentpulse.messenger.feature.assistant
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -9,7 +11,6 @@ import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
@@ -33,18 +34,20 @@ class WebAiSearchScraper(private val context: Context) {
      * @property send the button that sends the text field
      */
     enum class Source(
-        val address: String, val round: String?, val answer: String, val complete: String?,
+        val label: String, val site: String, val path: String, val round: String?, val answer: String, val complete: String?,
         val input: String? = null, val send: String? = null
     ) {
-        LEO("https://search.brave.com/ask?q=", ".tap-round", ".llm-output", ".is-complete",
+        LEO("Brave", "https://search.brave.com", "/ask?q=", ".tap-round", ".llm-output", ".is-complete",
             "#tap-input-field", ".tap-input-primary-button[aria-label=\"Ask\"]"),
-        BING("https://www.bing.com/search?setlang=en&q=", null, ".answer_container .cht_mdroot", null)
+        BING("Bing", "https://www.bing.com", "/search?setlang=en&q=", null, ".answer_container .cht_mdroot", null)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val views = mutableMapOf<Source, WebView>()
     private val answerScript by lazy { asset("web_answer.js") }
     private val followUpScript by lazy { asset("web_follow_up.js") }
+    val conversation = WebConversation(SystemClock::elapsedRealtime)
+    private val destroyPages = Runnable(::destroy)
     /** Changes with every question, so that nothing from an earlier one is mistaken for the answer. */
     private var question = 0
 
@@ -60,6 +63,7 @@ class WebAiSearchScraper(private val context: Context) {
         query: String, source: Source, followUp: Boolean, onText: (String) -> Unit, onEnd: (AnswerCollector.End) -> Unit
     ) {
         cancel()
+        mainHandler.removeCallbacks(destroyPages)
         if (!enabled) return onEnd(AnswerCollector.End.NONE)
         val current = question
         val view = views.getOrPut(source, ::createView)
@@ -106,7 +110,7 @@ class WebAiSearchScraper(private val context: Context) {
             // The previous page stays readable until the new one arrives
             view.evaluateJavascript("window.silentPulseStale = true") {
                 if (current != question) return@evaluateJavascript
-                view.loadUrl(source.address + java.net.URLEncoder.encode(query, "UTF-8"))
+                view.loadUrl(source.site + source.path + java.net.URLEncoder.encode(query, "UTF-8"))
                 poll()
             }
         }
@@ -131,34 +135,37 @@ class WebAiSearchScraper(private val context: Context) {
         views.forEach { (source, view) -> if (source.input == null) view.stopLoading() }
     }
 
+    /** Keeps the pages for as long as the conversation can continue, because it lives in them. */
+    fun release() {
+        cancel()
+        conversation.waiting()
+        mainHandler.removeCallbacks(destroyPages)
+        if (conversation.isOpen) mainHandler.postDelayed(destroyPages, WebConversation.LONGEST_SILENCE_MS) else destroy()
+    }
+
     fun destroy() {
         cancel()
+        conversation.end()
         views.values.forEach { it.destroy() }
         views.clear()
     }
 
-    /** Forgets everything Bing stored on this device, so that the next question starts afresh. */
-    fun clearBingSession(onDone: () -> Unit) {
-        CookieManager.getInstance().apply {
-            removeAllCookies(null)
-            flush()
-        }
-        WebStorage.getInstance().deleteAllData()
-        discard(Source.BING)
-        onDone()
-    }
-
-    /** Forgets everything Brave stored on this device. Other sites are not touched. */
-    fun clearLeoSession(onDone: () -> Unit) {
+    /** Forgets everything [sources] stored on this device. Other sites, such as a signed-in mailbox, are not touched. */
+    fun clearHistory(sources: List<Source>, onDone: () -> Unit) {
+        val source = sources.firstOrNull() ?: return onDone()
+        conversation.end()
+        discard(source)
         val cookies = CookieManager.getInstance()
-        cookies.getCookie("https://search.brave.com").orEmpty().split(";").map { it.substringBefore("=").trim() }
+        cookies.getCookie(source.site).orEmpty().split(";").map { it.substringBefore("=").trim() }
             .filter { it.isNotEmpty() }.forEach { name ->
-                cookies.setCookie("https://search.brave.com", "$name=; Max-Age=0; Path=/")
-                cookies.setCookie("https://brave.com", "$name=; Max-Age=0; Path=/")
+                // A cookie is only replaced by one with the same domain
+                val domain = Uri.parse(source.site).host.orEmpty()
+                listOf("", "; Domain=$domain", "; Domain=${domain.substringAfter('.')}").forEach {
+                    cookies.setCookie(source.site, "$name=; Max-Age=0; Path=/; Secure$it")
+                }
             }
         cookies.flush()
-        discard(Source.LEO)
-        // Brave keeps its list of conversations in page storage, which only a page of that site can erase
+        // Only a page of the same site can erase its storage, where Brave keeps its list of conversations
         val eraser = createView()
         eraser.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
@@ -166,11 +173,11 @@ class WebAiSearchScraper(private val context: Context) {
                 view.evaluateJavascript(ERASE_STORAGE) {
                     // Databases are erased in the background
                     mainHandler.postDelayed({ view.destroy() }, ERASE_MS)
-                    onDone()
+                    clearHistory(sources.drop(1), onDone)
                 }
             }
         }
-        eraser.loadDataWithBaseURL("https://search.brave.com/", "<html></html>", "text/html", "UTF-8", null)
+        eraser.loadDataWithBaseURL(source.site + "/", "<html></html>", "text/html", "UTF-8", null)
     }
 
     private fun discard(source: Source) {
@@ -209,6 +216,14 @@ class WebAiSearchScraper(private val context: Context) {
 
     companion object {
         private const val TAG = "WebAiScraper"
+
+        @SuppressLint("StaticFieldLeak") // It only holds the application's context
+        private var shared: WebAiSearchScraper? = null
+
+        /** Outlives the assistant, which a hardware button starts for one question at a time. */
+        fun shared(context: Context): WebAiSearchScraper =
+            shared ?: WebAiSearchScraper(context.applicationContext).also { shared = it }
+
         private const val PREFS = "silentpulse_assistant"
         private const val KEY_ENABLED = "web_ai_scraper_enabled"
         private const val POLL_MS = 400L
