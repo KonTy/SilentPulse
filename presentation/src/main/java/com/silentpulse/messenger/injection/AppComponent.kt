@@ -24,9 +24,11 @@ import com.silentpulse.messenger.common.util.QkChooserTargetService
 import com.silentpulse.messenger.common.widget.AvatarView
 import com.silentpulse.messenger.common.widget.PagerTitleView
 import com.silentpulse.messenger.common.widget.PreferenceView
+import com.silentpulse.messenger.common.widget.QkButton
 import com.silentpulse.messenger.common.widget.QkEditText
 import com.silentpulse.messenger.common.widget.QkSwitch
 import com.silentpulse.messenger.common.widget.QkTextView
+import com.silentpulse.messenger.common.widget.SegmentedControl
 import com.silentpulse.messenger.common.widget.RadioPreferenceView
 import com.silentpulse.messenger.feature.assistant.AssistantController
 import com.silentpulse.messenger.feature.assistant.NotificationReaderController
@@ -96,8 +98,10 @@ interface AppComponent {
     fun inject(view: PagerTitleView)
     fun inject(view: PreferenceView)
     fun inject(view: RadioPreferenceView)
+    fun inject(view: QkButton)
     fun inject(view: QkEditText)
     fun inject(view: QkSwitch)
     fun inject(view: QkTextView)
+    fun inject(view: SegmentedControl)
 
 }

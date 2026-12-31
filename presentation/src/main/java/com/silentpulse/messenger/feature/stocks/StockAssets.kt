@@ -8,6 +8,15 @@ data class StockAsset(val symbol: String, val label: Int, val aliases: List<Stri
 
 object StockAssets {
     val entries = listOf(
+        StockAsset("AAPL", R.string.stock_asset_apple, listOf("apple")),
+        StockAsset("MSFT", R.string.stock_asset_microsoft, listOf("microsoft")),
+        StockAsset("NVDA", R.string.stock_asset_nvidia, listOf("nvidia")),
+        StockAsset("GOOGL", R.string.stock_asset_alphabet, listOf("google", "alphabet")),
+        StockAsset("AMZN", R.string.stock_asset_amazon, listOf("amazon")),
+        StockAsset("META", R.string.stock_asset_meta, listOf("facebook")),
+        StockAsset("TSLA", R.string.stock_asset_tesla, listOf("tesla")),
+        StockAsset("BTC-USD", R.string.stock_asset_bitcoin, listOf("bitcoin")),
+        StockAsset("ETH-USD", R.string.stock_asset_ethereum, listOf("ethereum")),
         StockAsset("^GSPC", R.string.stock_asset_sp500, listOf("s&p 500", "s&p500", "snp500", "snp 500", "sp500", "s and p 500")),
         StockAsset("^DJI", R.string.stock_asset_dow, listOf("dow", "dow jones")),
         StockAsset("^IXIC", R.string.stock_asset_nasdaq, listOf("nasdaq", "nasdaq composite")),
@@ -41,15 +50,18 @@ object StockAssets {
     )
     private val aliases = entries.flatMap { asset -> asset.aliases.map { it to asset.symbol } }.toMap()
 
+    /** Assets with a word starting with each typed word; if there are none, those that allow for a typing mistake. */
     fun search(query: String, label: (Int) -> String): List<StockAsset> {
-        val terms = query.trim().removePrefix("$").lowercase(Locale.ROOT)
-            .split(Regex("\\s+")).filter(String::isNotEmpty)
-        return entries.filter { asset ->
-            val searchable = (listOf(asset.symbol, label(asset.label)) + asset.aliases)
-                .joinToString(" ").lowercase(Locale.ROOT)
-            terms.all(searchable::contains)
+        val terms = StockTextMatch.words(query)
+        val searchable = entries.associateWith { asset ->
+            StockTextMatch.words((listOf(asset.symbol, label(asset.label)) + asset.aliases).joinToString(" "))
         }
+        return entries.filter { StockTextMatch.startsWords(terms, searchable.getValue(it)) }
+            .ifEmpty { entries.filter { StockTextMatch.resembles(terms, searchable.getValue(it)) } }
     }
+
+    fun isAlias(query: String, symbol: String): Boolean =
+        aliases[query.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")] == symbol
 
     fun resolve(raw: String): String? {
         val text = raw.trim()

@@ -1,70 +1,102 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/stock_asset_picker_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:attr/windowBackground"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
+
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="?attr/colorPrimary" />
-    <EditText
-        android:id="@+id/stock_asset_search"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:minHeight="48dp"
-        android:singleLine="true"
-        android:inputType="textNoSuggestions"
-        android:importantForAutofill="no"
-        android:imeOptions="actionSearch"
-        android:hint="@string/stock_asset_search_hint" />
-    <Button
-        android:id="@+id/stock_search_online"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:minHeight="48dp"
-        android:text="@string/stock_search_online" />
-    <TextView
-        android:id="@+id/stock_asset_hint"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp"
-        android:text="@string/stock_asset_picker_hint"
-        android:textSize="12sp" />
-    <TextView
+        style="@style/Toolbar"
+        android:layout_height="72dp"
+        app:buttonGravity="center_vertical"
+        app:contentInsetStartWithNavigation="0dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:background="@drawable/stock_search_background"
+            android:gravity="center_vertical"
+            android:minHeight="56dp"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="4dp">
+
+            <com.silentpulse.messenger.common.widget.QkEditText
+                android:id="@+id/stock_asset_search"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="@string/stock_asset_search_hint"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="textNoSuggestions"
+                android:maxLength="120"
+                android:minHeight="48dp"
+                android:singleLine="true"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textColorHint="?android:attr/textColorSecondary"
+                app:textSize="primary" />
+
+            <ProgressBar
+                android:id="@+id/stock_search_progress"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/stock_search_clear"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/stock_search_clear"
+                android:padding="12dp"
+                android:src="@drawable/ic_close_black_24dp"
+                android:visibility="gone"
+                app:tint="?android:attr/textColorSecondary" />
+        </LinearLayout>
+    </androidx.appcompat.widget.Toolbar>
+
+    <com.silentpulse.messenger.common.widget.QkTextView
         android:id="@+id/stock_search_status"
+        style="@style/TextSecondary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp"
         android:accessibilityLiveRegion="polite"
-        android:textSize="12sp" />
-    <FrameLayout
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/stock_asset_list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
-        <ListView
-            android:id="@+id/stock_asset_list"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:scrollbarStyle="outsideOverlay"
+        android:scrollbars="vertical"
+        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+    <FrameLayout
+        android:id="@+id/stock_picker_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <com.silentpulse.messenger.common.widget.QkButton
+            android:id="@+id/stock_picker_done"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-        <TextView
-            android:id="@+id/stock_asset_empty"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:padding="16dp"
-            android:text="@string/stock_asset_no_results"
-            android:visibility="gone" />
+            android:layout_height="wrap_content"
+            android:text="@string/stock_picker_done"
+            app:prominent="true" />
     </FrameLayout>
 </LinearLayout>

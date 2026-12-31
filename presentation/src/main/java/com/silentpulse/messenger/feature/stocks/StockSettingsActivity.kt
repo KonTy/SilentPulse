@@ -5,12 +5,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.common.util.extensions.limitContentWidth
 import com.silentpulse.messenger.feature.settingsbackup.SettingsBackupActivity
 import dagger.android.AndroidInjection
 
@@ -33,7 +33,8 @@ class StockSettingsActivity : QkThemedActivity() {
         setContentView(R.layout.stock_settings_activity)
         title = getString(R.string.drawer_stocks)
         showBackButton(true)
-        findViewById<Button>(R.id.stock_settings_backup).setOnClickListener {
+        findViewById<View>(R.id.stock_settings_content).limitContentWidth()
+        findViewById<View>(R.id.stock_settings_backup).setOnClickListener {
             startActivity(Intent(this, SettingsBackupActivity::class.java))
         }
     }
@@ -50,14 +51,13 @@ class StockSettingsActivity : QkThemedActivity() {
         list.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.stock_settings_empty).visibility =
             if (entries.isEmpty()) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.stock_settings_remembered).visibility =
-            if (stockPreferences.rememberedWatchlist().isNotEmpty()) View.VISIBLE else View.GONE
-        entries.forEach { entry ->
+        val labels = StockLabels(this)
+        entries.forEachIndexed { index, entry ->
             val row = layoutInflater.inflate(R.layout.stock_settings_widget_item, list, false)
             row.findViewById<TextView>(R.id.stock_settings_widget_title).text =
-                getString(R.string.stock_settings_widget_title, entry.widgetId)
+                getString(R.string.stock_settings_widget_title, index + 1)
             row.findViewById<TextView>(R.id.stock_settings_widget_symbols).text =
-                entry.settings?.symbols?.joinToString(", ") ?: getString(R.string.stock_settings_unconfigured)
+                entry.settings?.symbols?.joinToString(", ") { labels.of(it).name } ?: getString(R.string.stock_settings_unconfigured)
             row.setOnClickListener { configure(entry.widgetId) }
             list.addView(row)
         }

@@ -51,6 +51,16 @@ fun EditText.hideKeyboard() {
     imm.hideSoftInputFromWindow(windowToken, 0)
 }
 
+/** Keeps lines and touch targets within reach on wide screens by centering the content. */
+fun View.limitContentWidth(maxWidthDp: Int = 640) {
+    val start = paddingStart
+    val end = paddingEnd
+    addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+        val spare = maxOf(0, right - left - maxWidthDp.dpToPx(context)) / 2
+        if (paddingStart != start + spare) post { setPaddingRelative(start + spare, paddingTop, end + spare, paddingBottom) }
+    }
+}
+
 fun ImageView.setTint(color: Int) {
     imageTintList = ColorStateList.valueOf(color)
 }

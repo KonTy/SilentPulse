@@ -206,7 +206,7 @@
             android:name=".feature.stocks.StockAssetPickerActivity"
             android:exported="false"
             android:label="@string/stock_asset_picker_title"
-            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+            android:windowSoftInputMode="adjustResize|stateVisible" />
         <activity
             android:name=".feature.stocks.StockWidgetConfigureActivity"
             android:exported="true"

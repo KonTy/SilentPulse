@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/stock_detail_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -8,9 +9,14 @@
     android:orientation="vertical">
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="?attr/colorPrimary" />
+        style="@style/Toolbar"
+        app:contentInsetStartWithNavigation="0dp">
+
+        <com.silentpulse.messenger.common.widget.QkTextView
+            android:id="@+id/toolbarTitle"
+            style="@style/ToolbarText" />
+
+    </androidx.appcompat.widget.Toolbar>
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -18,55 +24,56 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:id="@+id/stock_detail_content"
             android:padding="16dp"
             android:orientation="vertical">
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textSize="24sp"
                 android:textStyle="bold" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_metadata"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:textSize="14sp" />
-            <TextView
+                app:textSize="secondary" />
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_price"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:text="@string/stock_detail_loading_quote"
                 android:textSize="28sp" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_change"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="16sp" />
-            <TextView
+                app:textSize="primary" />
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_quote_time"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:textSize="12sp" />
-            <TextView
+                app:textSize="tertiary" />
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_quote_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="12sp"
+                app:textSize="tertiary"
                 android:accessibilityLiveRegion="polite" />
-            <Spinner
+            <com.silentpulse.messenger.common.widget.SegmentedControl
                 android:id="@+id/stock_detail_range"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:contentDescription="@string/stock_detail_chart_range" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_chart_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="12sp"
+                app:textSize="tertiary"
                 android:accessibilityLiveRegion="polite" />
             <ImageView
                 android:id="@+id/stock_detail_chart"
@@ -76,44 +83,44 @@
                 android:scaleType="fitXY"
                 android:contentDescription="@string/stock_detail_trend_chart"
                 android:visibility="gone" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_chart_dates"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="12sp" />
-            <Button
+                app:textSize="tertiary" />
+            <com.silentpulse.messenger.common.widget.QkButton
                 android:id="@+id/stock_detail_refresh"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
+                android:layout_marginTop="12dp"
                 android:text="@string/stock_detail_refresh" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_news_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:text="@string/stock_detail_news_title"
                 android:textStyle="bold"
-                android:textSize="20sp" />
-            <TextView
+                app:textSize="toolbar" />
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_news_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:textSize="12sp"
+                app:textSize="tertiary"
                 android:accessibilityLiveRegion="polite" />
             <LinearLayout
                 android:id="@+id/stock_detail_news"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
-            <TextView
+            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_detail_notice"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:text="@string/stock_detail_notice"
-                android:textSize="12sp" />
+                app:textSize="tertiary" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

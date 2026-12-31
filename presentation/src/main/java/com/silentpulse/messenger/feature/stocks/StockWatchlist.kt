@@ -7,6 +7,11 @@ data class StockGroup(val name: String, val symbols: List<String>) {
     val hasSeparator: Boolean get() = name.trimEnd().endsWith("-")
     val displayName: String get() =
         if (hasSeparator) name.trimEnd().dropLast(1).trimEnd().ifBlank { name } else name
+
+    companion object {
+        /** The stored name of a group; a trailing minus stands for the line beside its heading. */
+        fun name(displayName: String, separator: Boolean) = if (separator) "$displayName-" else displayName
+    }
 }
 
 enum class StockGroupStyle { LINES, BORDERS, NONE }

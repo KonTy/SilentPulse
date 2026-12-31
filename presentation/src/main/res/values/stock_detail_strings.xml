@@ -5,7 +5,7 @@
     <string name="stock_detail_loading_quote">Loading quote</string>
     <string name="stock_detail_source">Quote from Yahoo Finance; prices may be delayed.</string>
     <string name="stock_detail_cached">Showing the cached widget quote while refreshing.</string>
-    <string name="stock_detail_quote_failed">Quote unavailable. Try Refresh details.</string>
+    <string name="stock_detail_quote_failed">Quote unavailable. Try Refresh.</string>
     <string name="stock_detail_cached_failed">Refresh unavailable; showing a cached quote.</string>
     <string name="stock_detail_change">%1$s (%2$s) since previous trading close</string>
     <string name="stock_detail_chart_range">Chart range</string>
@@ -15,9 +15,9 @@
     <string name="stock_detail_chart_empty">Not enough chart samples for this range. For daily-priced funds, try a month or a year.</string>
     <string name="stock_detail_chart_bounds">Range low: %1$s / high: %2$s</string>
     <string name="stock_detail_chart_dates">%1$s to %2$s (device time zone)</string>
-    <string name="stock_detail_refresh">Refresh details</string>
+    <string name="stock_detail_refresh">Refresh</string>
     <string name="stock_range_day">1 day</string>
-    <string name="stock_range_week">5 trading days</string>
+    <string name="stock_range_week">5 days</string>
     <string name="stock_range_month">1 month</string>
     <string name="stock_range_year">1 year</string>
     <string name="stock_type_equity">Stock</string>

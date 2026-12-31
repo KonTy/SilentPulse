@@ -64,7 +64,7 @@ class StockWidgetLayoutTest {
             it.android("id") == "@+id/stock_settings_empty"
         }
         assertEquals("@string/stock_settings_empty", empty.android("text"))
-        val backup = layout.elements("Button").single()
+        val backup = layout.elements("com.silentpulse.messenger.common.widget.QkButton").single()
         assertEquals("@+id/stock_settings_backup", backup.android("id"))
         assertEquals("@string/settings_backup_title", backup.android("text"))
         val row = xml("res/layout/stock_settings_widget_item.xml")
@@ -118,29 +118,43 @@ class StockWidgetLayoutTest {
 
     @Test
     fun `configuration offers independent density currency and transparency controls`() {
-        val configure = xml("res/layout/stock_widget_configure_activity.xml")
-        assertEquals(3, configure.elements("RadioButton").size)
-        val ids = configure.elements("CheckBox").map { it.android("id") }
+        val options = xml("res/layout/stock_widget_appearance.xml")
+        assertEquals(listOf("@+id/stock_mode", "@+id/stock_interval", "@+id/stock_group_style"),
+            options.elements("com.silentpulse.messenger.common.widget.SegmentedControl").map { it.android("id") })
+        val ids = options.elements("com.silentpulse.messenger.common.widget.QkSwitch").map { it.android("id") }
         assertTrue(ids.containsAll(listOf("@+id/stock_currency", "@+id/stock_transparent", "@+id/stock_columns")))
     }
 
     @Test
-    fun `asset search is a private full-screen themed page with a top filter`() {
+    fun `asset search is a private full-screen themed page that opens ready to type`() {
         val activity = xml("AndroidManifest.xml").elements("activity").single {
             it.android("name") == ".feature.stocks.StockAssetPickerActivity"
         }
         assertEquals("false", activity.android("exported"))
+        assertEquals("adjustResize|stateVisible", activity.android("windowSoftInputMode"))
         val layout = xml("res/layout/stock_asset_picker_activity.xml")
         assertEquals("match_parent", layout.android("layout_height"))
         assertEquals("?android:attr/windowBackground", layout.android("background"))
-        val search = layout.elements("EditText").single()
+        val search = layout.elements("com.silentpulse.messenger.common.widget.QkEditText").single()
         assertEquals("@+id/stock_asset_search", search.android("id"))
         assertEquals("no", search.android("importantForAutofill"))
-        val children = (0 until layout.childNodes.length).map { layout.childNodes.item(it) }.filterIsInstance<Element>()
-        assertEquals("EditText", children[1].tagName)
-        assertEquals(1, layout.elements("ListView").size)
-        assertEquals("actionSearch", search.android("imeOptions"))
-        assertEquals("@+id/stock_search_online", layout.elements("Button").single().android("id"))
+    }
+
+    @Test
+    fun `stock screens use the app's themed controls with finger-sized targets`() {
+        val screens = listOf("stock_settings_activity", "stock_settings_widget_item", "stock_widget_configure_activity",
+            "stock_widget_appearance", "stock_watchlist_group", "stock_watchlist_item", "stock_asset_picker_activity",
+            "stock_asset_item", "stock_detail_activity")
+        for (name in screens) {
+            val layout = xml("res/layout/$name.xml")
+            for (plain in listOf("Button", "CheckBox", "RadioButton", "Spinner", "EditText", "TextView", "Switch")) {
+                assertTrue("$name has an unthemed $plain", layout.elements(plain).isEmpty())
+            }
+            layout.elements("ImageView").filter { it.android("background").endsWith("Borderless") }.forEach {
+                assertEquals(name, "48dp", it.android("layout_width"))
+                assertEquals(name, "48dp", it.android("layout_height"))
+            }
+        }
     }
 
     @Test
@@ -166,7 +180,7 @@ class StockWidgetLayoutTest {
         val layout = xml("res/layout/stock_detail_activity.xml")
         assertEquals("?android:attr/windowBackground", layout.android("background"))
         assertEquals(1, layout.elements("ImageView").size)
-        assertEquals(1, layout.elements("Spinner").size)
+        assertEquals(1, layout.elements("com.silentpulse.messenger.common.widget.SegmentedControl").size)
         assertTrue(layout.elements("WebView").isEmpty())
         assertTrue(layout.elements("LinearLayout").any { it.android("id") == "@+id/stock_detail_news" })
     }
@@ -216,8 +230,8 @@ class StockWidgetLayoutTest {
 
     @Test
     fun `font slider is available and automatic fitting cannot override its chosen size`() {
-        val configure = xml("res/layout/stock_widget_configure_activity.xml")
-        assertEquals("@+id/stock_font_size", configure.elements("SeekBar").single().android("id"))
+        val options = xml("res/layout/stock_widget_appearance.xml")
+        assertEquals("@+id/stock_font_size", options.elements("SeekBar").single().android("id"))
         for (name in listOf("stock_widget_compact.xml", "stock_widget_dense.xml", "stock_widget_card.xml")) {
             xml("res/layout/$name").elements("TextView").forEach {
                 assertEquals("", it.android("autoSizeTextType"))

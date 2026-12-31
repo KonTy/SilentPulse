@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.silentpulse.messenger.common.widget.QkTextView xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/TextSecondary"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center"
+    android:paddingStart="24dp"
+    android:paddingTop="32dp"
+    android:paddingEnd="24dp"
+    android:paddingBottom="32dp"
+    android:text="@string/stock_watchlist_empty" />

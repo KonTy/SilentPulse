@@ -42,6 +42,7 @@ class YahooStockSearchTest {
         assertEquals("0", fields["newsCount"])
         assertEquals("0", fields["listsCount"])
         assertEquals("30", fields["quotesCount"])
+        assertEquals("true", fields["enableFuzzyQuery"])
     }
 
     @Test

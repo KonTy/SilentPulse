@@ -21,7 +21,7 @@ class YahooStockSearch(private val request: (String) -> String = { YahooStockHtt
         YahooStockHttp.checkInterrupted()
         val query = rawQuery.trim().removePrefix("$")
         val url = "https://query1.finance.yahoo.com/v1/finance/search" +
-            "?q=${URLEncoder.encode(query, "UTF-8")}&quotesCount=30&newsCount=0&listsCount=0"
+            "?q=${URLEncoder.encode(query, "UTF-8")}&quotesCount=30&newsCount=0&listsCount=0&enableFuzzyQuery=true"
         val body = try {
             request(url)
         } catch (failure: InterruptedException) {

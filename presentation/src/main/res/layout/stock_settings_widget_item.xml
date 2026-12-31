@@ -1,27 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:layout_marginBottom="12dp"
+    android:background="@drawable/stock_card_background"
     android:clickable="true"
     android:focusable="true"
-    android:minHeight="72dp"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:gravity="center_vertical"
+    android:minHeight="80dp"
+    android:orientation="horizontal"
+    android:padding="16dp">
 
-    <com.silentpulse.messenger.common.widget.QkTextView
-        android:id="@+id/stock_settings_widget_title"
-        android:layout_width="match_parent"
+    <LinearLayout
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:textColor="?android:attr/textColorPrimary"
-        android:textStyle="bold" />
+        android:layout_weight="1"
+        android:orientation="vertical">
 
-    <com.silentpulse.messenger.common.widget.QkTextView
-        android:id="@+id/stock_settings_widget_symbols"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="2"
-        android:paddingTop="4dp"
-        android:textColor="?android:attr/textColorSecondary" />
+        <com.silentpulse.messenger.common.widget.QkTextView
+            android:id="@+id/stock_settings_widget_title"
+            style="@style/TextPrimary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textStyle="bold" />
+
+        <com.silentpulse.messenger.common.widget.QkTextView
+            android:id="@+id/stock_settings_widget_symbols"
+            style="@style/TextSecondary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:paddingTop="4dp" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginStart="12dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_chevron_right_black_24dp"
+        app:tint="?android:attr/textColorSecondary" />
 </LinearLayout>

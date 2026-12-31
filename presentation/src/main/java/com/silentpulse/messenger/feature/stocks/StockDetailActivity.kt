@@ -6,14 +6,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.doOnLayout
 import androidx.lifecycle.lifecycleScope
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.common.util.extensions.limitContentWidth
 import com.silentpulse.messenger.databinding.StockDetailActivityBinding
 import com.silentpulse.messenger.databinding.StockNewsItemBinding
 import com.silentpulse.messenger.feature.stocks.data.StockChartPoint
@@ -69,7 +68,6 @@ class StockDetailActivity : QkThemedActivity() {
         showBackButton(true)
         binding.stockDetailRoot.setBackgroundColor(palette.background)
         binding.toolbar.setBackgroundColor(palette.background)
-        binding.toolbar.setTitleTextColor(palette.text)
         listOf(binding.stockDetailName, binding.stockDetailPrice, binding.stockDetailNewsTitle).forEach {
             it.setTextColor(palette.text)
         }
@@ -78,21 +76,17 @@ class StockDetailActivity : QkThemedActivity() {
             binding.stockDetailNotice).forEach { it.setTextColor(palette.secondaryText) }
         binding.stockDetailName.text = symbol
         binding.stockDetailRefresh.setOnClickListener { refresh() }
-        binding.stockDetailRange.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_item,
+        binding.stockDetailContent.limitContentWidth()
+        binding.stockDetailRange.setOptions(
             listOf(R.string.stock_range_day, R.string.stock_range_week, R.string.stock_range_month, R.string.stock_range_year)
                 .map(::getString)
-        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        binding.stockDetailRange.setSelection(range.ordinal)
-        binding.stockDetailRange.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val selectedRange = StockHistoryRange.values()[position]
-                if (range != selectedRange && selectionIsCurrent()) {
-                    range = selectedRange
-                    loadHistory()
-                }
+        )
+        binding.stockDetailRange.selected = range.ordinal
+        binding.stockDetailRange.onSelected = {
+            if (selectionIsCurrent()) {
+                range = StockHistoryRange.values()[it]
+                loadHistory()
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         val cached = StockQuoteCache(this).load(symbol)
         quote = cached.quote

@@ -50,6 +50,10 @@
         <attr name="textSize" />
     </declare-styleable>
 
+    <declare-styleable name="QkButton">
+        <attr name="prominent" format="boolean" />
+    </declare-styleable>
+
     <declare-styleable name="PreferenceView">
         <attr name="title" />
         <attr name="summary" />

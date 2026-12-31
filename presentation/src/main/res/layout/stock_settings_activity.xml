@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?android:attr/windowBackground"
@@ -8,9 +9,14 @@
 
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="?attr/colorPrimary" />
+        style="@style/Toolbar"
+        app:contentInsetStartWithNavigation="0dp">
+
+        <com.silentpulse.messenger.common.widget.QkTextView
+            android:id="@+id/toolbarTitle"
+            style="@style/ToolbarText" />
+
+    </androidx.appcompat.widget.Toolbar>
 
     <ScrollView
         android:id="@+id/stock_settings_scroll"
@@ -18,21 +24,20 @@
         android:layout_height="match_parent">
 
         <LinearLayout
+            android:id="@+id/stock_settings_content"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="16dp">
 
             <com.silentpulse.messenger.common.widget.QkTextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/stock_settings_hint" />
-
-            <com.silentpulse.messenger.common.widget.QkTextView
                 android:id="@+id/stock_settings_empty"
+                style="@style/TextPrimary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="16dp"
+                android:gravity="center"
+                android:paddingTop="32dp"
+                android:paddingBottom="16dp"
                 android:text="@string/stock_settings_empty"
                 android:visibility="gone" />
 
@@ -40,34 +45,29 @@
                 android:id="@+id/stock_settings_widgets"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
                 android:orientation="vertical" />
 
             <com.silentpulse.messenger.common.widget.QkTextView
+                style="@style/TextSecondary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="16dp"
+                android:paddingTop="8dp"
                 android:text="@string/stock_settings_add" />
 
-            <com.silentpulse.messenger.common.widget.QkTextView
-                android:id="@+id/stock_settings_remembered"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="16dp"
-                android:text="@string/stock_settings_remembered"
-                android:visibility="gone" />
-
-            <com.silentpulse.messenger.common.widget.QkTextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="24dp"
-                android:text="@string/stock_settings_backup_hint" />
-
-            <Button
+            <com.silentpulse.messenger.common.widget.QkButton
                 android:id="@+id/stock_settings_backup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="32dp"
                 android:text="@string/settings_backup_title" />
+
+            <com.silentpulse.messenger.common.widget.QkTextView
+                style="@style/TextTertiary"
+                android:textColor="?android:attr/textColorSecondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:text="@string/stock_settings_backup_hint" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

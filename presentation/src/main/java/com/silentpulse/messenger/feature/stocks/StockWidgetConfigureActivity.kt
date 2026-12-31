@@ -1,199 +1,95 @@
 package com.silentpulse.messenger.feature.stocks
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.DialogInterface
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
 import android.view.Menu
 import android.view.MenuItem
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.SeekBar
+import android.view.View
+import android.view.ViewGroup
+import android.widget.PopupMenu
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.snackbar.Snackbar
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.common.util.TextViewStyler
+import com.silentpulse.messenger.common.util.extensions.limitContentWidth
+import com.silentpulse.messenger.common.util.extensions.showKeyboard
+import com.silentpulse.messenger.common.widget.QkEditText
+import com.silentpulse.messenger.databinding.StockWidgetAppearanceBinding
 import com.silentpulse.messenger.databinding.StockWidgetConfigureActivityBinding
 import com.silentpulse.messenger.feature.settingsbackup.ImportedWidgetPresets
-import com.silentpulse.messenger.feature.stocks.data.StockQuote
-import com.silentpulse.messenger.feature.stocks.data.StockSymbols
-import com.silentpulse.messenger.feature.stocks.data.YahooStockClient
 import dagger.android.AndroidInjection
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import timber.log.Timber
+import javax.inject.Inject
 
-class StockWidgetConfigureActivity : QkThemedActivity() {
+/** Edits one stock widget. Every change is saved and shown on the widget immediately. */
+class StockWidgetConfigureActivity : QkThemedActivity(), StockWatchlistAdapter.Actions {
+    @Inject lateinit var textViewStyler: TextViewStyler
+
     private lateinit var binding: StockWidgetConfigureActivityBinding
+    private lateinit var editor: StockWatchlistEditor
+    private lateinit var adapter: StockWatchlistAdapter
+    private lateinit var form: StockAppearanceForm
+    private val preferences by lazy { StockWidgetPreferences(this) }
+    private val labels by lazy { StockLabels(this) }
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-    private var verificationDialog: AlertDialog? = null
-    private var presetPending = false
-    private val assetPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val symbol = result.data?.getStringExtra(StockAssetPickerActivity.EXTRA_SYMBOL)
-            if (symbol != null && StockSymbols.normalize(symbol) == symbol) {
-                insertLine(StockAssets.editorSymbol(symbol))
-            } else {
-                Timber.w("Invalid stock asset picker result")
-                Toast.makeText(this, R.string.stock_asset_pick_failed, Toast.LENGTH_LONG).show()
-            }
-        }
+    private var searchHeading: Int? = null
+    private var groupDialog: AlertDialog? = null
+
+    private val picker = registerForActivityResult(StockAssetPickerActivity.PickStocks()) { picked ->
+        if (picked == null || !::editor.isInitialized) return@registerForActivityResult
+        labels.remember(picked)
+        editor.select(picked.map { it.symbol }, searchHeading)
+        showAndSave()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AndroidInjection.inject(this)
         super.onCreate(savedInstanceState)
-        presetPending = savedInstanceState?.getBoolean("imported_preset_pending") ?: false
         widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (!StockWidgetConfigureFlow.placesWidgetOnExit(StockWidgetProvider.isOwnWidget(this, widgetId))) {
+        if (!StockWidgetProvider.isOwnWidget(this, widgetId)) {
             setResult(RESULT_CANCELED)
             reportInvalidWidget()
             return
         }
-        // Back, Cancel or a failed verification still places the widget, with the last used watchlist.
+        // Leaving in any way places the widget, at first with the last used watchlist.
         placeWidget()
-        StockWidgetPreferences(this).ensureConfigured(widgetId)
+        preferences.ensureConfigured(widgetId)
         StockWidgetProvider.updateWidget(this, widgetId)
         StockWidgetWorker.requestRefresh(this)
         setContentView(R.layout.stock_widget_configure_activity)
         binding = StockWidgetConfigureActivityBinding.bind(findViewById(R.id.stock_configure_root))
         title = getString(R.string.stock_configure_title)
         showBackButton(true)
-        binding.stockInterval.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_item,
-            StockWidgetPreferences.refreshIntervals.map { getString(R.string.stock_refresh_interval, it) }
-        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        binding.stockGroupStyle.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_item,
-            listOf(R.string.stock_group_lines, R.string.stock_group_borders, R.string.stock_group_none).map(::getString)
-        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        binding.stockFontSize.max = (StockWidgetPreferences.MAX_FONT_SCALE - StockWidgetPreferences.MIN_FONT_SCALE) /
-            StockWidgetPreferences.FONT_SCALE_STEP
-        if (savedInstanceState == null) {
-            val preferences = StockWidgetPreferences(this)
-            val stored = preferences.load(widgetId)
-            // First run starts with a valid watchlist, so a single Save places the widget.
-            binding.stockSymbols.setText(stored?.let {
-                StockWatchlist.format(StockWatchlist.effectiveGroups(it))
-            } ?: preferences.rememberedWatchlist().ifEmpty { StockWatchlist.DEFAULT })
-            binding.stockMode.check(when {
-                stored?.multiline == true -> R.id.stock_mode_cards
-                stored?.dense == true -> R.id.stock_mode_dense
-                else -> R.id.stock_mode_compact
-            })
-            binding.stockCharts.isChecked = stored?.charts ?: true
-            binding.stockColumns.isChecked = stored?.twoColumns ?: true
-            binding.stockDark.isChecked = stored?.dark ?: false
-            binding.stockTransparent.isChecked = stored?.transparent ?: false
-            binding.stockCurrency.isChecked = stored?.showCurrency ?: true
-            binding.stockFollowTheme.isChecked = stored?.followAppTheme ?: true
-            binding.stockFontSize.progress = ((stored?.fontScalePercent ?: 100) - StockWidgetPreferences.MIN_FONT_SCALE) /
-                StockWidgetPreferences.FONT_SCALE_STEP
-            binding.stockGroupStyle.setSelection((stored?.groupStyle ?: StockGroupStyle.LINES).ordinal)
-            binding.stockInterval.setSelection(StockWidgetPreferences.refreshIntervals.indexOf(stored?.refreshMinutes ?: 15))
-        }
-        binding.stockAddGroup.setOnClickListener { addGroup() }
-        binding.stockAddAsset.setOnClickListener {
-            assetPicker.launch(Intent(this, StockAssetPickerActivity::class.java))
-        }
-        binding.stockSave.setOnClickListener {
-            if (!StockWidgetProvider.isOwnWidget(this, widgetId)) {
-                reportInvalidWidget()
-                return@setOnClickListener
-            }
-            val groups = StockWatchlist.parse(binding.stockSymbols.text.toString())
-            if (groups == null) {
-                binding.stockSymbols.error = getString(R.string.stock_symbols_invalid)
-                return@setOnClickListener
-            }
-            verifyAndSave(groups)
-        }
-        updateOptions()
-        updateFontLabel()
+
+        val settings = preferences.load(widgetId)!!
+        editor = StockWatchlistEditor(StockWatchlist.effectiveGroups(settings))
+        savedInstanceState?.getStringArrayList(STATE_ROWS)?.let { editor.restore(StockWatchlistEditor.decode(it)) }
+        searchHeading = savedInstanceState?.getInt(STATE_HEADING, -1)?.takeIf { it >= 0 }
+
+        val options = StockWidgetAppearanceBinding.inflate(layoutInflater, binding.stockWatchlist, false)
+        form = StockAppearanceForm(options, textViewStyler, colors.theme().theme, ::saveAppearance)
+        form.show(StockWidgetAppearance.from(settings))
+        options.stockAddGroup.setOnClickListener { askGroupName(null) }
+        adapter = StockWatchlistAdapter(labels, this)
+        binding.stockWatchlist.adapter = ConcatAdapter(adapter, SingleViewAdapter(options.root))
+        binding.stockWatchlist.limitContentWidth()
+        binding.stockSearchBar.limitContentWidth()
+        binding.stockAddAsset.setOnClickListener { search(null) }
+        showRows()
     }
 
-    override fun onPostCreate(savedInstanceState: Bundle?) {
-        super.onPostCreate(savedInstanceState)
-        if (!::binding.isInitialized) return
-        // Attach after Android restores the full view state, never persist a partially restored form.
-        binding.stockMode.setOnCheckedChangeListener { _, _ ->
-            updateOptions()
-            persistAppearance()
-        }
-        listOf(binding.stockCharts, binding.stockColumns, binding.stockCurrency, binding.stockTransparent,
-            binding.stockFollowTheme, binding.stockDark).forEach { checkbox ->
-            checkbox.setOnCheckedChangeListener { _, _ ->
-                updateOptions()
-                persistAppearance()
-            }
-        }
-        val selectionListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = persistAppearance()
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-        binding.stockInterval.onItemSelectedListener = selectionListener
-        binding.stockGroupStyle.onItemSelectedListener = selectionListener
-        binding.stockFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateFontLabel()
-                if (fromUser) persistAppearance()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-    }
-
-    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
-        super.onRestoreInstanceState(savedInstanceState)
-        updateOptions()
-        updateFontLabel()
-    }
-
-    private fun updateOptions() {
-        val multiline = binding.stockMode.checkedRadioButtonId == R.id.stock_mode_cards
-        binding.stockCharts.isEnabled = multiline
-        binding.stockColumns.isEnabled = multiline || binding.stockMode.checkedRadioButtonId == R.id.stock_mode_dense
-        binding.stockDark.setText(if (binding.stockTransparent.isChecked) R.string.stock_light_text else R.string.stock_dark)
-        binding.stockDark.isEnabled = !binding.stockFollowTheme.isChecked
-    }
-
-    private fun selectedFontScale() = StockWidgetPreferences.MIN_FONT_SCALE +
-        binding.stockFontSize.progress * StockWidgetPreferences.FONT_SCALE_STEP
-
-    private fun updateFontLabel() {
-        binding.stockFontSizeLabel.text = getString(R.string.stock_font_size_value, selectedFontScale())
-    }
-
-    private fun appearance() = StockWidgetAppearance(
-        multiline = binding.stockMode.checkedRadioButtonId == R.id.stock_mode_cards,
-        charts = binding.stockCharts.isChecked,
-        twoColumns = binding.stockColumns.isChecked,
-        dark = binding.stockDark.isChecked,
-        refreshMinutes = StockWidgetPreferences.refreshIntervals[binding.stockInterval.selectedItemPosition],
-        dense = binding.stockMode.checkedRadioButtonId == R.id.stock_mode_dense,
-        transparent = binding.stockTransparent.isChecked,
-        showCurrency = binding.stockCurrency.isChecked,
-        groupStyle = StockGroupStyle.values()[binding.stockGroupStyle.selectedItemPosition],
-        followAppTheme = binding.stockFollowTheme.isChecked,
-        fontScalePercent = selectedFontScale()
-    )
-
-    private fun persistAppearance() {
-        // A selected preset is a draft until the user explicitly verifies and saves the whole form.
-        if (presetPending) return
-        if (!StockWidgetProvider.isOwnWidget(this, widgetId)) {
-            reportInvalidWidget()
-            return
-        }
-
-        if (StockWidgetPreferences(this).updateAppearance(widgetId, appearance())) {
-            StockWidgetProvider.updateWidget(this, widgetId)
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!::editor.isInitialized) return
+        outState.putStringArrayList(STATE_ROWS, editor.encode())
+        outState.putInt(STATE_HEADING, searchHeading ?: -1)
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
@@ -204,182 +100,182 @@ class StockWidgetConfigureActivity : QkThemedActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId != ImportedWidgetPresets.MENU_ID) return super.onOptionsItemSelected(item)
-        if (!::binding.isInitialized || !binding.stockSave.isEnabled || verificationDialog?.isShowing == true) return true
-        ImportedWidgetPresets.chooseStock(this) { stored ->
-            presetPending = true
-            binding.stockSymbols.setText(StockWatchlist.format(StockWatchlist.effectiveGroups(stored)))
-            binding.stockMode.check(when {
-                stored.multiline -> R.id.stock_mode_cards
-                stored.dense -> R.id.stock_mode_dense
-                else -> R.id.stock_mode_compact
-            })
-            binding.stockCharts.isChecked = stored.charts
-            binding.stockColumns.isChecked = stored.twoColumns
-            binding.stockDark.isChecked = stored.dark
-            binding.stockTransparent.isChecked = stored.transparent
-            binding.stockCurrency.isChecked = stored.showCurrency
-            binding.stockFollowTheme.isChecked = stored.followAppTheme
-            binding.stockFontSize.progress = (stored.fontScalePercent - StockWidgetPreferences.MIN_FONT_SCALE) /
-                StockWidgetPreferences.FONT_SCALE_STEP
-            binding.stockGroupStyle.setSelection(stored.groupStyle.ordinal)
-            binding.stockInterval.setSelection(StockWidgetPreferences.refreshIntervals.indexOf(stored.refreshMinutes))
-            updateOptions()
-            updateFontLabel()
+        if (!::editor.isInitialized) return true
+        ImportedWidgetPresets.chooseStock(this) { preset ->
+            val appearance = StockWidgetAppearance.from(preset)
+            editor.replace(StockWatchlist.effectiveGroups(preset))
+            form.show(appearance)
+            saveAppearance(appearance)
+            showAndSave()
         }
         return true
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("imported_preset_pending", presetPending)
-        super.onSaveInstanceState(outState)
+    private fun search(heading: Int?) {
+        searchHeading = heading
+        picker.launch(editor.symbols)
     }
 
-    private fun addGroup() {
-        val input = EditText(this).apply { hint = getString(R.string.stock_group_name) }
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.stock_add_group).setView(input)
-            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = input.text.toString().trim()
-                if (!StockWatchlist.validGroupName(name)) {
-                    input.error = getString(R.string.stock_group_invalid)
-                } else {
-                    insertLine("[$name]\n")
-                    dialog.dismiss()
-                }
+    override fun move(from: Int, to: Int) {
+        editor.move(from, to)
+        adapter.show(editor.rows)
+    }
+
+    override fun onMoved() = save()
+
+    override fun remove(position: Int) {
+        val before = editor.rows
+        val removed = (before[position] as WatchlistRow.Stock).symbol
+        editor.remove(position)
+        showAndSave()
+        offerUndo(getString(R.string.stock_removed, labels.of(removed).name), before)
+    }
+
+    override fun addTo(heading: Int) = search(heading)
+
+    override fun showGroupMenu(anchor: View, heading: Int) {
+        val group = StockGroup((editor.rows[heading] as WatchlistRow.Group).name, emptyList())
+        PopupMenu(this, anchor).apply {
+            fun add(title: Int, action: () -> Unit) = menu.add(title).setOnMenuItemClickListener {
+                action()
+                true
             }
-        }
-        dialog.show()
+            add(R.string.stock_group_rename) { askGroupName(heading) }
+            if (editor.canMoveGroup(heading, -1)) add(R.string.menu_settings_move_up) { moveGroup(heading, -1) }
+            if (editor.canMoveGroup(heading, 1)) add(R.string.menu_settings_move_down) { moveGroup(heading, 1) }
+            add(R.string.stock_group_line) {
+                editor.rename(heading, StockGroup.name(group.displayName, !group.hasSeparator))
+                showAndSave()
+            }.apply { menu.getItem(menu.size() - 1).setCheckable(true).isChecked = group.hasSeparator }
+            add(R.string.stock_group_remove) {
+                val before = editor.rows
+                editor.remove(heading)
+                showAndSave()
+                offerUndo(getString(R.string.stock_removed, group.displayName), before)
+            }
+        }.show()
     }
 
-    private fun insertLine(value: String) {
-        val text = binding.stockSymbols.text
-        val selection = binding.stockSymbols.selectionStart.coerceIn(0, text.length)
-        val endOfLine = text.indexOf('\n', selection).takeIf { it >= 0 } ?: text.length
-        val prefix = if (endOfLine == 0) "" else "\n"
-        text.insert(endOfLine, prefix + value)
-        binding.stockSymbols.requestFocus()
-        binding.stockSymbols.setSelection(endOfLine + prefix.length + value.length)
+    private fun moveGroup(heading: Int, step: Int) {
+        editor.moveGroup(heading, step)
+        showAndSave()
     }
 
-    private fun verifyAndSave(groups: List<StockGroup>) {
-        binding.stockSymbols.error = null
-        val symbols = StockWatchlist.symbols(groups)
-        val saved = StockWidgetPreferences(this).load(widgetId)?.symbols.orEmpty()
-        if (saved.containsAll(symbols)) {
-            // Nothing new to verify, so this also works offline
-            save(groups, emptyMap(), emptySet())
-            return
-        }
-        setVerifying(true)
-        val cache = StockQuoteCache(this)
-        val existing = saved
-            .mapNotNull { symbol -> cache.load(symbol).quote?.let { symbol to it } }.toMap()
-        lifecycleScope.launch {
-            try {
-                val verified = withContext(Dispatchers.IO) {
-                    StockWatchlistVerifier(YahooStockClient()::fetch).verify(symbols, existing) { symbol, index, total ->
-                        ensureActive()
-                        lifecycleScope.launch {
-                            binding.stockValidation.text = getString(R.string.stock_verifying, symbol, index, total)
+    /** Asks for the name of the group under [heading], or of a new one, which then is ready to be filled. */
+    private fun askGroupName(heading: Int?) {
+        val current = heading?.let { StockGroup((editor.rows[it] as WatchlistRow.Group).name, emptyList()) }
+        val view = layoutInflater.inflate(R.layout.text_input_dialog, null)
+        val field = view.findViewById<QkEditText>(R.id.field)
+        field.setHint(R.string.stock_group_name)
+        field.setText(current?.displayName)
+        field.setSelection(field.length())
+        groupDialog = AlertDialog.Builder(this)
+            .setTitle(if (heading == null) R.string.stock_add_group else R.string.stock_group_rename)
+            .setView(view)
+            .setNegativeButton(R.string.button_cancel, null)
+            .setPositiveButton(R.string.button_save, null)
+            .create().apply {
+                setOnShowListener {
+                    listOf(DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_POSITIVE).forEach {
+                        getButton(it).setTextColor(colors.theme().theme)
+                    }
+                    getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                        val name = StockGroup.name(field.text.toString().trim(), current?.hasSeparator == true)
+                        if (StockWatchlist.validGroupName(name) && field.text.isNotBlank()) {
+                            dismiss()
+                            saveGroup(heading, name)
+                        } else {
+                            field.error = getString(R.string.stock_group_invalid)
                         }
                     }
+                    field.postDelayed({ field.showKeyboard() }, 100)
                 }
-                if (!StockWidgetProvider.isOwnWidget(this@StockWidgetConfigureActivity, widgetId)) {
-                    reportInvalidWidget()
-                    return@launch
-                }
-                val newSymbols = symbols.filterNot(existing::containsKey)
-                if (newSymbols.isEmpty()) {
-                    save(groups, verified, emptySet())
-                } else {
-                    binding.stockValidation.text = getString(R.string.stock_verified)
-                    val descriptions = newSymbols.joinToString("\n") { symbol ->
-                        val asset = StockAssets.entries.find { it.symbol == symbol }
-                        val name = asset?.let { getString(it.label) } ?: verified.getValue(symbol).name
-                        "$symbol - $name"
-                    }
-                    verificationDialog = AlertDialog.Builder(this@StockWidgetConfigureActivity)
-                        .setTitle(R.string.stock_verify_title)
-                        .setMessage(descriptions)
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(R.string.stock_save_confirmed) { _, _ -> save(groups, verified, newSymbols.toSet()) }
-                        .show()
-                }
-            } catch (failure: StockVerificationException) {
-                Timber.w("Stock watchlist could not be verified")
-                if (!StockWidgetProvider.isOwnWidget(this@StockWidgetConfigureActivity, widgetId)) {
-                    reportInvalidWidget()
-                    return@launch
-                }
-                when (StockWidgetConfigureFlow.onVerificationFailure(failure)) {
-                    StockVerificationFailureAction.KEEP_EXISTING -> reportUnchanged()
-                    StockVerificationFailureAction.REJECT_TICKER -> rejectTicker(failure.symbol)
-                }
-            } finally {
-                setVerifying(false)
+                show()
             }
+    }
+
+    private fun saveGroup(heading: Int?, name: String) {
+        if (heading != null) {
+            editor.rename(heading, name)
+            showAndSave()
+        } else {
+            val added = editor.addGroup(name)
+            showRows()
+            search(added)
         }
     }
 
-    private fun reportUnchanged() {
-        binding.stockValidation.text = getString(R.string.stock_offline_title)
-        verificationDialog = AlertDialog.Builder(this)
-            .setTitle(R.string.stock_offline_title)
-            .setMessage(R.string.stock_offline_unchanged)
-            .setPositiveButton(android.R.string.ok, null)
+    private fun offerUndo(message: String, before: List<WatchlistRow>) {
+        Snackbar.make(binding.root, message, UNDO_MILLIS)
+            .setAction(R.string.button_undo) {
+                editor.restore(before)
+                showAndSave()
+            }
+            .setActionTextColor(colors.theme().theme)
             .show()
     }
 
-    private fun rejectTicker(symbol: String) {
-        val message = getString(R.string.stock_verify_failed, symbol)
-        binding.stockValidation.text = message
-        binding.stockSymbols.error = message
-        verificationDialog = AlertDialog.Builder(this)
-            .setTitle(R.string.stock_unknown_title)
-            .setMessage(message)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+    private fun showRows() {
+        adapter.show(editor.rows)
+        form.setHasGroups(editor.rows.any { it is WatchlistRow.Group })
     }
 
-    private fun setVerifying(verifying: Boolean) {
-        binding.stockSave.isEnabled = !verifying
-        binding.stockSymbols.isEnabled = !verifying
-        binding.stockAddGroup.isEnabled = !verifying
-        binding.stockAddAsset.isEnabled = !verifying
-        binding.stockValidation.visibility = View.VISIBLE
+    private fun showAndSave() {
+        showRows()
+        save()
     }
 
-    private fun save(groups: List<StockGroup>, quotes: Map<String, StockQuote>, fetched: Set<String>) {
-        if (!StockWidgetProvider.isOwnWidget(this, widgetId)) {
-            reportInvalidWidget()
-            return
-        }
-        StockWidgetPreferences(this).save(widgetId, appearance().applyTo(StockWidgetSettings(
-            symbols = StockWatchlist.symbols(groups),
-            groups = groups
-        )))
-        val cache = StockQuoteCache(this)
-        val now = System.currentTimeMillis()
-        fetched.forEach { symbol -> cache.save(symbol, CachedStockQuote(quotes.getValue(symbol), now, now)) }
+    private fun save() {
+        if (!checkWidget()) return
+        val groups = editor.groups()
+        // A widget always has something to show, so an emptied list only counts once it is filled again
+        if (groups.isEmpty()) return
+        val saved = preferences.load(widgetId) ?: return
+        val updated = saved.copy(symbols = StockWatchlist.symbols(groups), groups = groups)
+        if (updated == saved) return
+        preferences.save(widgetId, updated)
         StockWidgetProvider.updateWidget(this, widgetId)
-        StockWidgetWorker.requestRefresh(this, widgetId)
-        placeWidget()
-        finish()
+        if (!saved.symbols.containsAll(updated.symbols)) StockWidgetWorker.requestRefresh(this, widgetId)
+    }
+
+    private fun saveAppearance(appearance: StockWidgetAppearance) {
+        if (checkWidget() && preferences.updateAppearance(widgetId, appearance)) {
+            StockWidgetProvider.updateWidget(this, widgetId)
+        }
     }
 
     private fun placeWidget() {
-        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+        setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
     }
 
     override fun onDestroy() {
-        verificationDialog?.dismiss()
+        groupDialog?.dismiss()
         super.onDestroy()
+    }
+
+    private fun checkWidget(): Boolean = StockWidgetProvider.isOwnWidget(this, widgetId).also {
+        if (!it) reportInvalidWidget()
     }
 
     private fun reportInvalidWidget() {
         Timber.w("Cannot configure a missing or unrelated stock widget")
         Toast.makeText(this, R.string.stock_invalid_widget, Toast.LENGTH_LONG).show()
         finish()
+    }
+
+    /** Scrolls [view] along with the list above it. */
+    private class SingleViewAdapter(private val view: View) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = 1
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            (view.parent as? ViewGroup)?.removeView(view)
+            return object : RecyclerView.ViewHolder(view) {}.apply { setIsRecyclable(false) }
+        }
+    }
+
+    private companion object {
+        const val UNDO_MILLIS = 7_000
+        const val STATE_ROWS = "watchlist_rows"
+        const val STATE_HEADING = "search_heading"
     }
 }

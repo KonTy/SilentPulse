@@ -43,4 +43,18 @@ class StockAssetSearchTest {
             assertEquals(symbol, StockAssets.resolve(StockAssets.editorSymbol(symbol)))
         }
     }
+
+    @Test
+    fun `typing mistakes still find the asset`() {
+        assertEquals(listOf("TSLA"), symbols("telsa"))
+        assertEquals(listOf("MSFT"), symbols("microsft"))
+        assertEquals(listOf("PL=F"), symbols("platnium"))
+        assertEquals(listOf("GC=F"), symbols("glod"))
+    }
+
+    @Test
+    fun `letters in the middle of a word do not match`() {
+        assertFalse("AAPL" in symbols("le"))
+        assertTrue("CL=F" in symbols("o"))
+    }
 }
