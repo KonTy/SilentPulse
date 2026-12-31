@@ -46,7 +46,8 @@ class SpeechEndpointer {
 
     companion object {
         const val CHUNK_MS = 100
-        private const val MIN_SPEECH = 0.006f
+        /** Android calibrates microphones so that normal speech from a meter away reaches about 0.0025. */
+        private const val MIN_SPEECH = 0.0015f
         private const val SPEECH_RATIO = 2.5f
         /** The quietest of these is taken as the background, because even fast speech has gaps this often. */
         private const val BACKGROUND_CHUNKS = 30

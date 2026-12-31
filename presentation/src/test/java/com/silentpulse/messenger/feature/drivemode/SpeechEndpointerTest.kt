@@ -52,6 +52,13 @@ class SpeechEndpointerTest {
     }
 
     @Test
+    fun `hears someone who speaks from a meter away`() {
+        pause(5, 0.0001f)
+        speak(10, 0.0025f, 0.0001f)
+        assertEquals(State.SPEAKING, endpointer.state)
+    }
+
+    @Test
     fun `gives up when nobody speaks`() {
         pause(80, 0.002f)
         assertEquals(State.NOTHING_HEARD, endpointer.state)
