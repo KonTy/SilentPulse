@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
@@ -280,6 +281,9 @@ class AddressBookActivity : QkThemedActivity() {
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType(mimeType)
         .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        // Contact files usually arrive there. File pickers that do not know the folder ignore this.
+        .putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"))
 
     private fun launchPicker(launch: () -> Unit) {
         try {
