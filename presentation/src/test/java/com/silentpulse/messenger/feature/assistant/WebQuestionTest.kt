@@ -28,6 +28,16 @@ class WebQuestionTest {
     }
 
     @Test
+    fun `starts a new conversation or erases the old ones`() {
+        listOf("new conversation", "Start a new conversation.", "start over", "new chat")
+            .forEach { assertEquals(it, Request.NewConversation, WebQuestion.addressed(it)) }
+        listOf("clear history", "clear my history", "delete all cookies", "clear the conversation")
+            .forEach { assertEquals(it, Request.Clear(Source.LEO), WebQuestion.addressed(it)) }
+        listOf("history of rome", "clear notifications", "delete", "start over the counter app")
+            .forEach { assertNull(it, WebQuestion.addressed(it)) }
+    }
+
+    @Test
     fun `recognizes questions`() {
         listOf("give me fifty facts about space", "what's an atom", "whats an atom", "explain gravity", "please compare a and b",
             "how tall is everest", "did rome fall").forEach { assertTrue(it, WebQuestion.looksLikeQuestion(it)) }

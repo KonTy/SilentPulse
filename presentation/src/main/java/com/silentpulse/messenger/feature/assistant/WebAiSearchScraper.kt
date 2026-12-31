@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
@@ -28,15 +29,22 @@ class WebAiSearchScraper(private val context: Context) {
     /**
      * @property round one question with its answer, or null if the page has only one
      * @property complete what the round matches once its answer is finished, or null if the page does not tell
+     * @property input the text field for the next question, or null if the page cannot hold a conversation
+     * @property send the button that sends the text field
      */
-    enum class Source(val address: String, val round: String?, val answer: String, val complete: String?) {
-        LEO("https://search.brave.com/ask?q=", ".tap-round", ".llm-output", ".is-complete"),
+    enum class Source(
+        val address: String, val round: String?, val answer: String, val complete: String?,
+        val input: String? = null, val send: String? = null
+    ) {
+        LEO("https://search.brave.com/ask?q=", ".tap-round", ".llm-output", ".is-complete",
+            "#tap-input-field", ".tap-input-primary-button[aria-label=\"Ask\"]"),
         BING("https://www.bing.com/search?setlang=en&q=", null, ".answer_container .cht_mdroot", null)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val views = mutableMapOf<Source, WebView>()
-    private val script by lazy { context.assets.open("web_answer.js").bufferedReader().use { it.readText() } }
+    private val answerScript by lazy { asset("web_answer.js") }
+    private val followUpScript by lazy { asset("web_follow_up.js") }
     /** Changes with every question, so that nothing from an earlier one is mistaken for the answer. */
     private var question = 0
 
@@ -44,17 +52,20 @@ class WebAiSearchScraper(private val context: Context) {
         get() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
 
     /**
+     * @param followUp continues the conversation on the open page if possible. Otherwise a new one starts.
      * @param onText receives the answer in order, a few finished sentences at a time
      * @param onEnd is called once, after the last text. Neither is called any more after [cancel] or another question.
      */
-    fun ask(query: String, source: Source, onText: (String) -> Unit, onEnd: (AnswerCollector.End) -> Unit) {
+    fun ask(
+        query: String, source: Source, followUp: Boolean, onText: (String) -> Unit, onEnd: (AnswerCollector.End) -> Unit
+    ) {
         cancel()
         if (!enabled) return onEnd(AnswerCollector.End.NONE)
         val current = question
         val view = views.getOrPut(source, ::createView)
         val collector = AnswerCollector(source.complete != null, SystemClock.elapsedRealtime())
         val config = JSONObject().put("round", source.round).put("answer", source.answer).put("complete", source.complete)
-        val readAnswer = script.replace("__CONFIG__", config.toString())
+        val readAnswer = answerScript.replace("__CONFIG__", config.toString())
 
         fun poll() {
             if (current != question) return
@@ -70,21 +81,46 @@ class WebAiSearchScraper(private val context: Context) {
             }
         }
 
+        fun fail() {
+            cancel()
+            onEnd(AnswerCollector.End.NONE)
+        }
+
         view.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame || current != question) return
                 Log.w(TAG, "page_failed source=$source code=${error.errorCode}")
-                cancel()
-                onEnd(AnswerCollector.End.NONE)
+                fail()
+            }
+
+            /** Android may end the page's process at any time to free memory. Without this, the app would end too. */
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "page_process_gone source=$source")
+                views.values.remove(view)
+                view.destroy()
+                if (current == question) fail()
+                return true
             }
         }
-        // The previous page stays readable until the new one arrives
-        view.evaluateJavascript("window.silentPulseStale = true") {
+        fun load() {
+            // The previous page stays readable until the new one arrives
+            view.evaluateJavascript("window.silentPulseStale = true") {
+                if (current != question) return@evaluateJavascript
+                view.loadUrl(source.address + java.net.URLEncoder.encode(query, "UTF-8"))
+                poll()
+            }
+        }
+
+        if (!followUp || source.input == null) return load()
+        val next = JSONObject().put("question", query).put("round", source.round)
+            .put("input", source.input).put("send", source.send)
+        view.evaluateJavascript(followUpScript.replace("__CONFIG__", next.toString())) { accepted ->
             if (current != question) return@evaluateJavascript
-            view.loadUrl(source.address + java.net.URLEncoder.encode(query, "UTF-8"))
-            poll()
+            if (accepted == "true") poll() else load()
         }
     }
+
+    private fun asset(name: String) = context.assets.open(name).bufferedReader().use { it.readText() }
 
     /** Stops the current question, including the page that is still writing. */
     fun cancel() {
@@ -119,7 +155,19 @@ class WebAiSearchScraper(private val context: Context) {
             }
         cookies.flush()
         discard(Source.LEO)
-        onDone()
+        // Brave keeps its list of conversations in page storage, which only a page of that site can erase
+        val eraser = createView()
+        eraser.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                view.webViewClient = WebViewClient()
+                view.evaluateJavascript(ERASE_STORAGE) {
+                    // Databases are erased in the background
+                    mainHandler.postDelayed({ view.destroy() }, ERASE_MS)
+                    onDone()
+                }
+            }
+        }
+        eraser.loadDataWithBaseURL("https://search.brave.com/", "<html></html>", "text/html", "UTF-8", null)
     }
 
     private fun discard(source: Source) {
@@ -161,6 +209,9 @@ class WebAiSearchScraper(private val context: Context) {
         private const val PREFS = "silentpulse_assistant"
         private const val KEY_ENABLED = "web_ai_scraper_enabled"
         private const val POLL_MS = 400L
+        private const val ERASE_MS = 2_000L
+        private const val ERASE_STORAGE = "localStorage.clear(); sessionStorage.clear();" +
+            "indexedDB.databases().then(function (all) { all.forEach(function (d) { indexedDB.deleteDatabase(d.name); }); });"
         private const val WIDTH = 1080
         private const val HEIGHT = 2400
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 9) AppleWebKit/537.36 " +

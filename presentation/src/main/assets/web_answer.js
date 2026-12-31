@@ -63,7 +63,7 @@
 
     [].forEach.call(answers, function (answer) { read(answer); flush(); });
     return JSON.stringify({
-        stale: !!window.silentPulseStale,
+        stale: !!window.silentPulseStale || rounds.length <= (window.silentPulseRounds || -1),
         found: answers.length > 0,
         complete: !!(config.complete && round && round.matches(config.complete)),
         blocks: blocks

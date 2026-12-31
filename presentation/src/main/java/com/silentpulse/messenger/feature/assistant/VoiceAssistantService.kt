@@ -64,6 +64,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private lateinit var driveTimeHandler: DriveTimeHandler
     private lateinit var generalQueryHandler: GeneralQueryHandler
     private lateinit var webAiSearchScraper: WebAiSearchScraper
+    private val webConversation = WebConversation(android.os.SystemClock::elapsedRealtime)
     private lateinit var braveSearchHandler: BraveSearchHandler
     private lateinit var stockQueryHandler: StockQueryHandler
     private lateinit var musicHandler: MusicCommandHandler
@@ -606,6 +607,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         sttRetryCount = 0
         sttEngine?.stopListening()
         webAiSearchScraper.cancel()
+        webConversation.waiting()
         confirmWorkflow?.reset()
         confirmWorkflow = null
         smsReadingList  = emptyList()
@@ -943,7 +945,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
             val appList = if (names.isNotEmpty()) {
                 " I can also talk to ${names.joinToString(", ")}. Say the app name in your command."
             } else ""
-            speak("Here is what I can do. Navigation: say navigate to, or directions to, followed by a destination. Say stop navigation to end. Weather: say weather in a city, or what is the weather. Drive time: say how long to, followed by a destination. Music: say play music followed by a song or artist. Say resume to continue paused media. Audiobooks: say listen to book or open voice. Notifications and Email: say read my notifications, or read my email. Then say skip, reply, repeat, dismiss, or stop. Messaging: say read my SMS or read my texts to hear unread messages. Say send text to a contact name, or text a contact name, to compose and send a message. Say reply when reading a notification to reply with voice confirmation. Stock prices: say stock price followed by Microsoft, Apple, crude oil, gold, bitcoin, or a ticker. General questions: ask any what, who, where, when, or how question. Apps: say open or close followed by an app name.$appList") {
+            speak("Here is what I can do. Navigation: say navigate to, or directions to, followed by a destination. Say stop navigation to end. Weather: say weather in a city, or what is the weather. Drive time: say how long to, followed by a destination. Music: say play music followed by a song or artist. Say resume to continue paused media. Audiobooks: say listen to book or open voice. Notifications and Email: say read my notifications, or read my email. Then say skip, reply, repeat, dismiss, or stop. Messaging: say read my SMS or read my texts to hear unread messages. Say send text to a contact name, or text a contact name, to compose and send a message. Say reply when reading a notification to reply with voice confirmation. Stock prices: say stock price followed by Microsoft, Apple, crude oil, gold, bitcoin, or a ticker. General questions: ask any what, who, where, when, or how question. Your next question can refer to the answer. Say new conversation to change the subject, or clear history to erase it. Apps: say open or close followed by an app name.$appList") {
                 resumeWakeWord()
             }
             return
@@ -1013,7 +1015,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         }
         // ── 7. General knowledge queries ──────────────────────────────────────
         // Anything that didn't match above — try Brave AI, fall back to DDG/Wikipedia
-        if (WebQuestion.looksLikeQuestion(command)) {
+        // During a web conversation that includes "and his wife", which is no question on its own
+        if (WebQuestion.looksLikeQuestion(command) || webConversation.isOpen) {
             Log.d(TAG, "General query — trying Brave AI")
             speak("Let me look that up.") {
                 askWeb(command, WebAiSearchScraper.Source.LEO) {
@@ -1528,12 +1531,22 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
     /** Reads an answer from the web aloud while the page is still writing it. */
     private fun askWeb(query: String, source: WebAiSearchScraper.Source, onNothing: () -> Unit) {
-        webAiSearchScraper.ask(query, source, onText = whileCurrent { speakQueued(it) }, onEnd = whileCurrent { end ->
+        val followUp = webConversation.isOpen
+        // Only Brave can continue. Its older conversation would not know what Bing was asked in between.
+        if (source == WebAiSearchScraper.Source.LEO) webConversation.answering() else webConversation.end()
+        val finish = {
+            webConversation.waiting()
+            resumeWakeWord()
+        }
+        webAiSearchScraper.ask(query, source, followUp, onText = whileCurrent { speakQueued(it) }, onEnd = whileCurrent { end ->
             when (end) {
-                AnswerCollector.End.NONE -> onNothing()
+                AnswerCollector.End.NONE -> {
+                    webConversation.end()
+                    onNothing()
+                }
                 // The answer is still being read, so this waits for its end
-                AnswerCollector.End.COMPLETE -> speak(" ") { resumeWakeWord() }
-                AnswerCollector.End.PARTIAL -> speak("The rest of the answer didn't arrive.") { resumeWakeWord() }
+                AnswerCollector.End.COMPLETE -> speak(" ", finish)
+                AnswerCollector.End.PARTIAL -> speak("The rest of the answer didn't arrive.", finish)
             }
         })
     }
@@ -1541,6 +1554,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     private fun handleWebRequest(request: WebQuestion.Request) {
         when (request) {
             is WebQuestion.Request.Clear -> clearWebSession(request.source)
+            WebQuestion.Request.NewConversation -> {
+                webConversation.end()
+                speak("Okay, new conversation. What would you like to know?") { startSttOneShot() }
+            }
             is WebQuestion.Request.Ask -> when (request.source) {
                 WebAiSearchScraper.Source.LEO -> askBrave(request.question)
                 WebAiSearchScraper.Source.BING -> askBing(request.question)
@@ -1549,9 +1566,10 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun clearWebSession(source: WebAiSearchScraper.Source) = when (source) {
-        WebAiSearchScraper.Source.LEO -> speak("Clearing Brave session.") {
+        WebAiSearchScraper.Source.LEO -> speak("Clearing Brave history.") {
+            webConversation.end()
             webAiSearchScraper.clearLeoSession(whileCurrentRun {
-                speak("Brave session cleared. Say brave followed by your question to start fresh.") { resumeWakeWord() }
+                speak("Brave history cleared.") { resumeWakeWord() }
             })
         }
         WebAiSearchScraper.Source.BING -> speak("Clearing Bing session.") {

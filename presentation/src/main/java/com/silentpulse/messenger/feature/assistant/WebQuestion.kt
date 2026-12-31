@@ -7,6 +7,7 @@ object WebQuestion {
     sealed class Request {
         data class Ask(val source: Source, val question: String) : Request()
         data class Clear(val source: Source) : Request()
+        object NewConversation : Request()
     }
 
     /** Speech recognition often hears "being" for "bing". */
@@ -17,15 +18,28 @@ object WebQuestion {
             "|(?:start )?(?:a )?(?:new|fresh) (?:session|chat|conversation)|start fresh|fresh)"
     )
 
+    private val newConversation =
+        Regex("(?:please )?(?:(?:start |begin )?(?:a )?(?:new|fresh) (?:conversation|chat|topic)|start over)")
+
+    private val clearHistory = Regex(
+        "(?:please )?(?:clear|delete|erase)(?: all)?(?: (?:my|the))?(?: (?:web|search|chat|conversation))? (?:history|cookies|conversations?)"
+    )
+
     private val openings = Regex(
         "(?:please )?(?:(?:what|who|where|when|how)(?:'s|’s|'re|’re|'d|’d|s)?|whose|why|which|is|are|was|were|do|does|did|can|could|should|" +
             "would|will|has|have|tell me|give me|explain|describe|define|compare|summarize|translate|calculate|" +
             "recommend|suggest|list|name|write|teach me|i want to know|i wonder)\\b.*"
     )
 
-    /** @return what to do with a command that names the web page to ask, such as "brave why do cats purr" */
+    /**
+     * @return what to do with a command that is about the web conversation or names the page to ask, such as
+     * "new conversation" or "brave why do cats purr"
+     */
     fun addressed(command: String): Request? {
         val words = command.trim()
+        val lower = words.lowercase().trimEnd('.')
+        if (newConversation.matches(lower)) return Request.NewConversation
+        if (clearHistory.matches(lower)) return Request.Clear(Source.LEO)
         val source = sources[words.substringBefore(' ').trimEnd(',').lowercase()] ?: return null
         val question = words.substringAfter(' ', "").trim()
         return when {
