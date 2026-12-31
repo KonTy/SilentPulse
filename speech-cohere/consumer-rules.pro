@@ -1,0 +1,1 @@
+-keepclasseswithmembernames class com.silentpulse.cohere.** { native <methods>; }

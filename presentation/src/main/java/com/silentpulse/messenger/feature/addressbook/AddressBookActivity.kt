@@ -9,7 +9,6 @@ import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
@@ -32,6 +31,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.common.util.FilePicker
 import com.silentpulse.messenger.common.util.extensions.setBackgroundTint
 import com.silentpulse.messenger.common.util.extensions.setTint
 import com.silentpulse.messenger.common.widget.AvatarView
@@ -259,7 +259,7 @@ class AddressBookActivity : QkThemedActivity() {
         when (item.itemId) {
             R.id.import_contacts -> launchPicker {
                 // File managers label .vcf files inconsistently, so accept any file and validate its contents.
-                importFile.launch(documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*"))
+                importFile.launch(FilePicker.open())
             }
             R.id.export_contacts -> show(AlertDialog.Builder(this)
                 .setTitle(R.string.address_book_export)
@@ -268,22 +268,13 @@ class AddressBookActivity : QkThemedActivity() {
                 .setPositiveButton(R.string.address_book_export) { _, _ ->
                     launchPicker {
                         val date = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
-                        exportFile.launch(documentIntent(Intent.ACTION_CREATE_DOCUMENT, "text/x-vcard")
-                            .putExtra(Intent.EXTRA_TITLE, "contacts-$date.vcf"))
+                        exportFile.launch(FilePicker.create("text/x-vcard", "contacts-$date.vcf"))
                     }
                 })
             else -> return super.onOptionsItemSelected(item)
         }
         return true
     }
-
-    private fun documentIntent(action: String, mimeType: String) = Intent(action)
-        .addCategory(Intent.CATEGORY_OPENABLE)
-        .setType(mimeType)
-        .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-        // Contact files usually arrive there. File pickers that do not know the folder ignore this.
-        .putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"))
 
     private fun launchPicker(launch: () -> Unit) {
         try {

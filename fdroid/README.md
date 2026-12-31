@@ -78,7 +78,9 @@ release key changes, update both places.
 ## Notes for the fdroiddata review
 
 - **Native code** is built from source: whisper.cpp/ggml come from the
-  `whisper_cpp` submodule. Unused submodule directories with test models and
+  `whisper_cpp` submodule and transcribe.cpp (for Cohere models, which users
+  download themselves) from `transcribe_cpp`. Releases that include the latter
+  also need `scandelete` entries for its unused directories. Unused submodule directories with test models and
   Gradle wrapper JARs are removed with `scandelete`.
 - **Maven native libraries:** Realm, Vosk and JNA ship native libraries inside
   their Maven Central AARs. QKSMS, which SilentPulse is forked from, was on

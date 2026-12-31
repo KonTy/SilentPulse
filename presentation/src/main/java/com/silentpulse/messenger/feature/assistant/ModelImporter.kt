@@ -6,6 +6,7 @@ import timber.log.Timber
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.zip.ZipInputStream
 
 /**
@@ -80,6 +81,29 @@ object ModelImporter {
             Timber.e("model_import_failed type=${e.javaClass.simpleName}")
             destDir.deleteRecursively()
             null
+        }
+    }
+
+    /**
+     * Copies a model that is a single file to where only this app can change it, replacing the previous one.
+     *
+     * @param check throws if the file is not usable. The previous model is kept then.
+     * @throws java.io.IOException also if there is not enough space
+     */
+    fun importFile(context: Context, uri: Uri, subDir: String, check: (File) -> Unit): File {
+        val dir = File(context.noBackupFilesDir, subDir).apply { mkdirs() }
+        val name = (queryDisplayName(context, uri) ?: "model").replace(Regex("[^\\w.-]"), "_")
+        val partial = File(dir, "import.partial")
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot read the file")
+            input.use { FileOutputStream(partial).use { output -> it.copyTo(output, 1 shl 20) } }
+            check(partial)
+            dir.listFiles()?.filter { it != partial }?.forEach { it.delete() }
+            val model = File(dir, name)
+            if (!partial.renameTo(model)) throw IOException("Cannot store the file")
+            return model
+        } finally {
+            partial.delete()
         }
     }
 

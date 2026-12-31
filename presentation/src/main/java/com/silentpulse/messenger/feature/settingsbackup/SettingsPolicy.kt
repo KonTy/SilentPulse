@@ -37,7 +37,7 @@ object SettingsPolicy {
             put("menu_layout", { it is String && MenuLayout.isValid(it) })
             put("mmsSize", integers(-1, 0, 100, 200, 300, 600, 1000, 2000))
             put("drive_mode_tts_engine", choice("android", "kokoro"))
-            put("drivemode_stt_engine", choice("android", "vosk", "whisper"))
+            put("drivemode_stt_engine", choice("android", "vosk", "whisper", "cohere"))
             put("drive_mode_reply_timeout", integers(5, 10, 15, 20, 30))
             put("drive_mode_stt_max_retries", integer(0..5))
             put("drive_mode_max_announcements", integers(1, 2, 3, 5, 999))

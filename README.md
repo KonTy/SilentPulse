@@ -50,7 +50,7 @@ Stock lookup requires a command beginning with **"stock price"** (then a company
 
 Phase 1 — **Vosk keyword spotter** runs continuously, constrained to the wake word plus everyday decoy words, and accepts it only with high confidence. It reads raw PCM via AudioRecord — zero beeps, zero SpeechRecognizer restarts, minimal battery drain.
 
-Phase 2 — When Vosk hears the wake word, it releases the mic and hands off to the selected offline STT engine. Android recognition requires the **API 31+ on-device recognizer**, not merely `EXTRA_PREFER_OFFLINE`; unavailable offline recognition is reported rather than falling back to the generic/cloud-capable recognizer. Vosk and Whisper remain local alternatives.
+Phase 2 — When Vosk hears the wake word, it releases the mic and hands off to the selected offline STT engine. Android recognition requires the **API 31+ on-device recognizer**, not merely `EXTRA_PREFER_OFFLINE`; unavailable offline recognition is reported rather than falling back to the generic/cloud-capable recognizer. Vosk, Whisper and Cohere Transcribe are local alternatives. Cohere understands speech in a noisy car far better than the others; its model (about 530 MB) is downloaded by the user and imported in the assistant settings.
 
 On Android 13+, SilentPulse checks the installed recognition language when the service supports that optional query. An unsupported or timed-out query does not disable a working on-device recognizer: the same offline recognizer is used, and its actual language or permission errors are reported. A check that explicitly reports a missing language still blocks recognition. SilentPulse never requests automatic model downloads or switches to the generic recognizer.
 
@@ -278,7 +278,7 @@ The release build is reproducible: two clean builds of the same commit
 produce byte-identical unsigned APKs. F-Droid rebuilds each release from
 source, checks that it matches the signed APK published on GitHub, and then
 distributes the developer-signed APK. Build releases from a full clone with
-`whisper_cpp` initialized. `scripts/verify-reproducible-build.sh` proves this
+`whisper_cpp` and `transcribe_cpp` initialized. `scripts/verify-reproducible-build.sh` proves this
 for a commit, and `fdroid/README.md` describes the release procedure.
 
 ### Installing via ADB

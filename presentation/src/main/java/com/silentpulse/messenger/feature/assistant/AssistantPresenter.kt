@@ -75,6 +75,10 @@ class AssistantPresenter @Inject constructor(
                 newState { copy(voskModelName = name) }
             }
 
+        prefs.driveModeCohereModelPath.asObservable()
+            .autoDispose(view.scope())
+            .subscribe { path -> newState { copy(cohereModelName = File(path).takeIf { it.isFile }?.name.orEmpty()) } }
+
         // TTS engine selection
         prefs.driveModeTtsEngine.asObservable()
             .autoDispose(view.scope())

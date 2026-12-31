@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
-import java.io.Closeable
 import java.util.concurrent.Executors
 
 /**
@@ -44,13 +43,14 @@ class WhisperLib {
  * Thread safety: whisper inference is single-threaded by design. All
  * [transcribe] calls are serialised on a dedicated single-thread dispatcher.
  *
+ * @param language   BCP-47 language code (e.g. "en", "fr") or null for automatic detection.
  * @param modelPath  Absolute path to a GGML Whisper model file (.bin).
  *                   Models available at https://huggingface.co/ggerganov/whisper.cpp
  *                   Recommended: ggml-base.bin (141 MB)  → fast, multilingual
  *                                ggml-small.bin (466 MB) → better accuracy
  *                                ggml-medium.bin (1.5 GB)→ best accuracy
  */
-class WhisperContext(private val modelPath: String) : Closeable {
+class WhisperContext(private val modelPath: String, private val language: String?) : SpeechModel {
 
     private val nativePtr: Long = WhisperLib.initContext(modelPath).also {
         require(it != 0L) {
@@ -68,18 +68,11 @@ class WhisperContext(private val modelPath: String) : Closeable {
      * Transcribe raw 16 kHz mono PCM samples.
      *
      * @param samples    Float array of PCM data in range [-1.0, 1.0]
-     * @param language   BCP-47 language code (e.g. "en", "fr") or null for
-     *                   automatic language detection.
-     * @param translate  If true, result is always in English regardless of source.
      * @return           Transcribed text, trimmed. Empty string if no speech.
      */
-    suspend fun transcribe(
-        samples: FloatArray,
-        language: String? = null,
-        translate: Boolean = false
-    ): String = withContext(inferenceDispatcher) {
+    override suspend fun transcribe(samples: FloatArray): String = withContext(inferenceDispatcher) {
         Timber.d("Whisper: transcribing ${samples.size} samples")
-        WhisperLib.fullTranscribe(nativePtr, samples, language, translate)
+        WhisperLib.fullTranscribe(nativePtr, samples, language, false)
         val count = WhisperLib.getTextSegmentCount(nativePtr)
         buildString {
             for (i in 0 until count) {
@@ -101,11 +94,5 @@ class WhisperContext(private val modelPath: String) : Closeable {
     override fun close() {
         inferenceDispatcher.executor.execute { WhisperLib.freeContext(nativePtr) }
         inferenceDispatcher.close()
-    }
-
-    companion object {
-        /** Convert 16-bit PCM short samples to float in [-1, 1]. */
-        fun shortsToFloats(shorts: ShortArray): FloatArray =
-            FloatArray(shorts.size) { i -> shorts[i] / 32768.0f }
     }
 }

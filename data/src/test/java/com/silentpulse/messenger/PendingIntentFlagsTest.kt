@@ -52,7 +52,7 @@ class PendingIntentFlagsTest {
     /** Checks all arguments of each call, however many lines they take. */
     private fun assertFlagsPresent(call: Regex) {
         val violations = mutableListOf<String>()
-        projectRoot.walkTopDown().onEnter { it.name != "whisper_cpp" }.filter { it.isFile }
+        projectRoot.walkTopDown().onEnter { it.name !in listOf("whisper_cpp", "transcribe_cpp") }.filter { it.isFile }
             .filter { it.extension in listOf("kt", "java") }
             .filter { !it.path.contains("/test/") }
             .filter { !it.path.contains("/androidTest/") }

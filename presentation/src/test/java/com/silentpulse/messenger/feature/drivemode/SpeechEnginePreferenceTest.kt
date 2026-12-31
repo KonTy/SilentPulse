@@ -6,27 +6,27 @@ import org.mockito.Mockito.mock
 
 class SpeechEnginePreferenceTest {
     @Test fun `selected STT preference is preserved including Whisper`() {
-        for (preferred in listOf("android", "vosk", "whisper")) {
+        for (preferred in listOf("android", "vosk", "whisper", "cohere")) {
             val engine = mock(SttEngine::class.java)
             fun selected(candidate: String): SttEngine {
                 assertEquals(preferred, candidate)
                 return engine
             }
             assertSame(engine, SttEngineFactory.select(preferred,
-                { selected("android") }, { selected("vosk") }, { selected("whisper") }))
+                { selected("android") }, { selected("vosk") }, { selected("whisper") }, { selected("cohere") }))
         }
     }
 
     @Test fun `unavailable selected model does not invoke another engine or success callback`() {
         val unavailable = UnavailableSttEngine("whisper_model_not_found")
-        val engine = SttEngineFactory.select("whisper", { error("no fallback") }, { error("no fallback") }, { unavailable })
+        val engine = SttEngineFactory.select("whisper", { error("no fallback") }, { error("no fallback") }, { unavailable }, { error("no fallback") })
         var reported: String? = null
         engine.startListening({ error("no false transcript") }, { reported = it })
         assertEquals("whisper_model_not_found", reported)
     }
 
     @Test fun `unknown preference fails closed`() {
-        val engine = SttEngineFactory.select("unexpected", { error("no fallback") }, { error("no fallback") }, { error("no fallback") })
+        val engine = SttEngineFactory.select("unexpected", { error("no fallback") }, { error("no fallback") }, { error("no fallback") }, { error("no fallback") })
         var reported: String? = null
         engine.startListening({ error("no false transcript") }, { reported = it })
         assertEquals("stt_unknown_engine", reported)

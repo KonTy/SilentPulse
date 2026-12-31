@@ -11,33 +11,26 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlin.coroutines.coroutineContext
 import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
+import java.io.Closeable
 import java.io.IOException
 
+/** A speech model stored on this device. Used by one thread at a time. */
+interface SpeechModel : Closeable {
+    /** @param samples 16 kHz mono in the range -1 to 1 */
+    suspend fun transcribe(samples: FloatArray): String
+}
+
 /**
- * Fully offline STT engine backed by whisper.cpp via custom JNI.
+ * Records until the user has finished speaking, and then lets a model on this device write it down.
+ * Audio is never written to disk or sent anywhere.
  *
- * Audio flow:
- *   AudioRecord (16 kHz mono int16)
- *   → SpeechEndpointer → stop capture
- *   → ShortArray → FloatArray  (÷ 32768)
- *   → WhisperContext.transcribe(floats, language)
- *   → onResult callback on main thread
- *
- * No files written to disk. No network calls. Ever.
- *
- * Model setup:
- *   1. Download a GGML model from https://huggingface.co/ggerganov/whisper.cpp
- *      e.g. ggml-base.bin (~141 MB) or ggml-small.bin (~466 MB)
- *   2. Copy to device storage (SD card or /sdcard/Download/)
- *   3. Set the path in Settings → Voice & Drive Mode → Whisper Model Path
- *
- * @param modelPath  Absolute path to the GGML .bin model file.
- * @param language   BCP-47 language code or null for auto-detection.
+ * @param name starts the error codes, such as "whisper_model_load_failed". See [SpeechFailure].
+ * @param open loads the model, which can take seconds. It is kept until [shutdown].
  */
-class WhisperSttEngine(
+class LocalModelSttEngine(
     private val context: Context,
-    private val modelPath: String,
-    private val language: String? = null
+    private val name: String,
+    private val open: () -> SpeechModel
 ) : SttEngine {
 
     companion object {
@@ -52,7 +45,7 @@ class WhisperSttEngine(
     private var session = 0
 
     // Model is loaded once and reused across calls (loading can take 1-3 s for large models)
-    @Volatile private var whisperCtx: WhisperContext? = null
+    @Volatile private var model: SpeechModel? = null
     private val modelLock = Any()
     private var closed = false
 
@@ -66,10 +59,6 @@ class WhisperSttEngine(
     override fun startListening(onResult: (String) -> Unit, onError: (String) -> Unit) {
         if (!hasRecordPermission()) {
             onError("permission_denied")
-            return
-        }
-        if (modelPath.isBlank()) {
-            onError("whisper_no_model_path")
             return
         }
 
@@ -96,8 +85,8 @@ class WhisperSttEngine(
         Thread {
             synchronized(modelLock) {
                 closed = true
-                whisperCtx?.close()
-                whisperCtx = null
+                model?.close()
+                model = null
             }
         }.start()
     }
@@ -107,25 +96,24 @@ class WhisperSttEngine(
     /**
      * Thread-safe model loader with double-checked locking.
      * The model is loaded once and cached for the lifetime of this engine.
-     * Blocks the calling thread during the first load (~3-5 s for ggml-small).
+     * Blocks the calling thread during the first load.
      */
-    private fun loadModelIfNeeded(): WhisperContext? {
+    private fun loadModelIfNeeded(): SpeechModel? {
         // Fast path — already loaded
-        whisperCtx?.let { return it }
-        if (modelPath.isBlank()) return null
+        model?.let { return it }
         // Slow path — synchronize to prevent two threads loading simultaneously
         synchronized(modelLock) {
             // Double-check inside lock
-            whisperCtx?.let { return it }
+            model?.let { return it }
             if (closed) return null
             return try {
-                Timber.d("WhisperSTT: loading local model")
-                val ctx = WhisperContext(modelPath)
-                Timber.d("WhisperSTT: model loaded")
-                whisperCtx = ctx
+                Timber.d("LocalSTT: loading local model")
+                val ctx = open()
+                Timber.d("LocalSTT: model loaded")
+                model = ctx
                 ctx
             } catch (e: Throwable) {
-                Timber.e("WhisperSTT: failed to load model")
+                Timber.e("LocalSTT: failed to load model")
                 null
             }
         }
@@ -140,7 +128,7 @@ class WhisperSttEngine(
         // race where recording finishes before the model is loaded.
         val ctx = withContext(Dispatchers.IO) { loadModelIfNeeded() }
         if (ctx == null) {
-            onError("whisper_model_load_failed")
+            onError("${name}_model_load_failed")
             return
         }
 
@@ -148,30 +136,30 @@ class WhisperSttEngine(
         val recording = try {
             record()
         } catch (e: IOException) {
-            Timber.e("WhisperSTT: microphone unavailable")
+            Timber.e("LocalSTT: microphone unavailable")
             onError("audio_error")
             return
         }
         coroutineContext.ensureActive()
         if (recording.error != null) {
-            Timber.d("WhisperSTT: nothing to transcribe; code=${recording.error}")
+            Timber.d("LocalSTT: nothing to transcribe; code=${recording.error}")
             onError(recording.error)
             return
         }
 
-        val samples = WhisperContext.shortsToFloats(recording.speech)
-        Timber.d("WhisperSTT: transcribing ${samples.size} samples")
+        val samples = FloatArray(recording.speech.size) { recording.speech[it] / 32768f }
+        Timber.d("LocalSTT: transcribing ${samples.size} samples")
         val text = try {
-            ctx.transcribe(samples, language)
+            ctx.transcribe(samples)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Timber.e("WhisperSTT: transcription failed")
-            onError("whisper_error")
+            Timber.e("LocalSTT: transcription failed")
+            onError("${name}_error")
             return
         }
 
-        Timber.d("WhisperSTT: transcription complete")
+        Timber.d("LocalSTT: transcription complete")
 
         if (text.isBlank()) {
             onError("no_match")
@@ -217,7 +205,7 @@ class WhisperSttEngine(
             }
         } catch (e: RuntimeException) {
             if (e is CancellationException) throw e
-            Timber.w("WhisperSTT: beep failed (non-fatal)")
+            Timber.w("LocalSTT: beep failed (non-fatal)")
         }
     }
 

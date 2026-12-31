@@ -14,12 +14,14 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.jakewharton.rxbinding2.view.clicks
 import com.jakewharton.rxbinding2.widget.checkedChanges
+import com.silentpulse.cohere.CohereModel
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.feature.drivemode.DriveModeWidgetProvider
 import com.silentpulse.messenger.feature.drivemode.VoiceServices
 import com.silentpulse.messenger.feature.drivemode.WidgetPrefs
 import com.silentpulse.messenger.feature.drivemode.SpeechFailure
 import com.silentpulse.messenger.common.base.QkController
+import com.silentpulse.messenger.common.util.FilePicker
 import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.util.Preferences
 import com.uber.autodispose.android.lifecycle.scope
@@ -44,6 +46,10 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
     private val voskModelRow: LinearLayout        get() = rootView!!.findViewById(R.id.voskModelRow)
     private val voskModelSummary: TextView        get() = rootView!!.findViewById(R.id.voskModelSummary)
     private val whisperSelection: TextView        get() = rootView!!.findViewById(R.id.whisperSelection)
+    private val cohereSection: LinearLayout get() = rootView!!.findViewById(R.id.cohereSection)
+    private val cohereDownloadRow: LinearLayout get() = rootView!!.findViewById(R.id.cohereDownloadRow)
+    private val cohereImportRow: LinearLayout get() = rootView!!.findViewById(R.id.cohereImportRow)
+    private val cohereModelSummary: TextView get() = rootView!!.findViewById(R.id.cohereModelSummary)
     private var renderingEngineSelection = false
 
     // ── Card 3 – TTS ─────────────────────────────────────────────────────────
@@ -126,13 +132,26 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
             val engine = when (checkedId) {
                 R.id.sttBtnVosk -> "vosk"
                 R.id.sttBtnWhisper -> "whisper"
+                R.id.sttBtnCohere -> "cohere"
                 else             -> "android"
             }
             prefs.driveModeSttEngine.set(engine)
             googleSttSection.isVisible = (engine == "android")
             voskSection.isVisible      = (engine == "vosk")
             whisperSelection.isVisible = (engine == "whisper")
+            cohereSection.isVisible    = (engine == "cohere")
         }
+
+        cohereDownloadRow.clicks()
+            .autoDispose(scope())
+            .subscribe {
+                startActivity(Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/main")))
+            }
+
+        cohereImportRow.clicks()
+            .autoDispose(scope())
+            .subscribe { startActivityForResult(FilePicker.open(), RC_COHERE_MODEL) }
 
         voskDownloadRow.clicks()
             .autoDispose(scope())
@@ -243,6 +262,7 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
             val sttBtnToCheck = when (state.sttEngine) {
                 "vosk" -> R.id.sttBtnVosk
                 "whisper" -> R.id.sttBtnWhisper
+                "cohere" -> R.id.sttBtnCohere
                 else -> R.id.sttBtnGoogle
             }
             rootView!!.findViewById<View>(R.id.sttBtnWhisper).isEnabled =
@@ -251,6 +271,12 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
             googleSttSection.isVisible = state.sttEngine == "android"
             voskSection.isVisible      = state.sttEngine == "vosk"
             whisperSelection.isVisible = state.sttEngine == "whisper"
+            cohereSection.isVisible    = state.sttEngine == "cohere"
+            cohereModelSummary.text = when {
+                !CohereModel.isSupported -> context.getString(R.string.speech_cohere_unsupported)
+                state.cohereModelName.isEmpty() -> context.getString(R.string.speech_cohere_no_model)
+                else -> state.cohereModelName
+            }
             voskModelSummary.text = state.voskModelName
 
             // TTS engine
@@ -312,11 +338,28 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
                 prefs.driveModeVoskModelPath.set(path)
                 Toast.makeText(context, "Vosk model imported", Toast.LENGTH_SHORT).show()
             }
+            RC_COHERE_MODEL -> importCohereModel(uri)
             RC_KOKORO_ZIP -> importModelAsync(uri, "kokoro") { path ->
                 prefs.driveModeKokoroModelDir.set(path)
                 Toast.makeText(context, "Kokoro model imported", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun importCohereModel(uri: Uri) {
+        val ctx = context
+        Toast.makeText(ctx, R.string.speech_cohere_importing, Toast.LENGTH_LONG).show()
+        // Not bound to this screen, because leaving it should not lose a long import
+        io.reactivex.Single
+            .fromCallable { ModelImporter.importFile(ctx, uri, "cohere") { CohereModel(it).close() } }
+            .subscribeOn(Schedulers.io())
+            .observeOn(AndroidSchedulers.mainThread())
+            .subscribe({ file ->
+                prefs.driveModeCohereModelPath.set(file.absolutePath)
+                Toast.makeText(ctx, R.string.speech_cohere_imported, Toast.LENGTH_SHORT).show()
+            }, {
+                Toast.makeText(ctx, R.string.speech_cohere_import_failed, Toast.LENGTH_LONG).show()
+            })
     }
 
     /**
@@ -579,5 +622,6 @@ class AssistantController : QkController<AssistantView, AssistantState, Assistan
     companion object {
         private const val RC_VOSK_ZIP   = 1003
         private const val RC_KOKORO_ZIP = 1004
+        private const val RC_COHERE_MODEL = 1005
     }
 }

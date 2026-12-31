@@ -1,3 +1,6 @@
 [submodule "whisper_cpp"]
 	path = whisper_cpp
 	url = https://github.com/ggml-org/whisper.cpp.git
+[submodule "transcribe_cpp"]
+	path = transcribe_cpp
+	url = https://github.com/handy-computer/transcribe.cpp.git

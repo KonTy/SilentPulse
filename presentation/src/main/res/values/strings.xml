@@ -741,6 +741,16 @@
     <string name="speech_kokoro_unavailable_label">Kokoro (blocked)</string>
     <string name="speech_android_stt_privacy">Requires Android 12 or later and an available on-device recognition service. Only installed offline language support is accepted; there is no cloud fallback or automatic model download. Restart the assistant after changing engines.</string>
     <string name="speech_android_tts_privacy">Only installed voices that do not require a network connection are used. Missing languages and network voices are rejected. Configure offline voices in Android Text-to-speech settings. SilentPulse cannot block unrelated network activity by a separate speech-provider app.</string>
+    <string name="speech_engine_cohere">Cohere</string>
+    <string name="speech_cohere_description">Understands speech best, also in a noisy car. Runs entirely on this phone.</string>
+    <string name="speech_cohere_download">Download a model</string>
+    <string name="speech_cohere_download_summary">Opens huggingface.co. Choose the file ending in Q8_0.gguf (about 530 MB).</string>
+    <string name="speech_cohere_import">Import model (.gguf)</string>
+    <string name="speech_cohere_no_model">No model yet. Pick the downloaded file.</string>
+    <string name="speech_cohere_importing">Importing the model. This can take a minute…</string>
+    <string name="speech_cohere_imported">The model is ready</string>
+    <string name="speech_cohere_import_failed">That file is not a Cohere speech model, or there is not enough free space</string>
+    <string name="speech_cohere_unsupported">This phone cannot run Cohere models. It needs Android 9 and a newer 64-bit processor.</string>
     <string name="speech_whisper_existing_model">Uses your previously configured local Whisper model. This selection is preserved rather than silently changed to Android. If the model is unavailable, select On-device or Vosk.</string>
     <string name="speech_kokoro_privacy_block">This bundled Kokoro version can log spoken text on native errors, so synthesis is blocked. Your model and preferences are preserved. Select Android offline until a privacy-safe native build is available.</string>
 </resources>

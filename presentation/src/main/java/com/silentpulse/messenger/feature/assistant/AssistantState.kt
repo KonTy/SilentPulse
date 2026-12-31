@@ -11,6 +11,7 @@ data class AssistantState(
     // STT
     val sttEngine: String = "android",        // "android" or "vosk"
     val voskModelName: String = "No model",
+    val cohereModelName: String = "",
     // TTS
     val ttsEngine: String = "android",        // "android" or "kokoro"
     val kokoroModelName: String = "No model"

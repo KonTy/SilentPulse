@@ -22,6 +22,10 @@ object SpeechFailure {
             "Vosk is unavailable. Configure an installed Vosk model in Drive Mode settings."
         "whisper_no_model_path", "whisper_model_not_found", "whisper_model_load_failed" ->
             "Whisper is unavailable. Configure an installed Whisper model in Drive Mode settings."
+        "cohere_model_not_found", "cohere_model_load_failed" ->
+            "The Cohere speech model is missing. Import it in the assistant settings."
+        "cohere_unsupported" ->
+            "This phone cannot run the Cohere speech model. Select another engine in the assistant settings."
         "stt_unknown_engine" ->
             "Select an offline speech recognition engine in Drive Mode settings."
         "tts_offline_voice_unavailable", "tts_voice_selection_failed" ->

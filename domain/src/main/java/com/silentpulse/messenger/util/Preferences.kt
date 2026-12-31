@@ -133,6 +133,7 @@ class Preferences @Inject constructor(
     val driveModeVoskLanguage = rxPrefs.getString("drivemode_vosk_language", "en-us")
     val driveModeVoskModelPath = rxPrefs.getString("drivemode_vosk_model_path", "")
     val driveModeWhisperModelPath = rxPrefs.getString("drivemode_whisper_model_path", "")
+    val driveModeCohereModelPath = rxPrefs.getString("drivemode_cohere_model_path", "")
     // BCP-47 language code passed to Whisper inference (e.g. "en", "fr").
     // Empty string → Whisper auto-detects the language.
     val driveModeWhisperLanguage  = rxPrefs.getString("drivemode_whisper_language", "")

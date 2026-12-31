@@ -125,7 +125,7 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     }
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key?.startsWith("drivemode_stt") == true || key?.startsWith("drivemode_vosk") == true ||
-            key?.startsWith("drivemode_whisper") == true) {
+            key?.startsWith("drivemode_whisper") == true || key?.startsWith("drivemode_cohere") == true) {
             mainHandler.removeCallbacks(reloadSttEngine)
             mainHandler.postDelayed(reloadSttEngine, SETTINGS_DELAY_MS)
         }

@@ -1,6 +1,7 @@
 package com.silentpulse.messenger.feature.drivemode
 
 import android.content.Context
+import com.silentpulse.cohere.CohereModel
 import com.silentpulse.messenger.util.Preferences
 import java.io.File
 import javax.inject.Inject
@@ -14,16 +15,19 @@ class SttEngineFactory @Inject constructor(
         const val ENGINE_VOSK = "vosk"
         const val ENGINE_ANDROID = "android"
         const val ENGINE_WHISPER = "whisper"
+        const val ENGINE_COHERE = "cohere"
 
         internal fun select(
             preference: String,
             android: () -> SttEngine,
             vosk: () -> SttEngine,
-            whisper: () -> SttEngine
+            whisper: () -> SttEngine,
+            cohere: () -> SttEngine
         ): SttEngine = when (preference.ifBlank { ENGINE_ANDROID }) {
             ENGINE_ANDROID -> android()
             ENGINE_VOSK -> vosk()
             ENGINE_WHISPER -> whisper()
+            ENGINE_COHERE -> cohere()
             else -> UnavailableSttEngine("stt_unknown_engine")
         }
     }
@@ -44,7 +48,17 @@ class SttEngineFactory @Inject constructor(
             when {
                 path.isBlank() -> UnavailableSttEngine("whisper_no_model_path")
                 !File(path).isFile -> UnavailableSttEngine("whisper_model_not_found")
-                else -> WhisperSttEngine(context, path, prefs.driveModeWhisperLanguage.get().ifBlank { "en" })
+                else -> LocalModelSttEngine(context, ENGINE_WHISPER) {
+                    WhisperContext(path, prefs.driveModeWhisperLanguage.get().ifBlank { "en" })
+                }
+            }
+        },
+        cohere = {
+            val file = File(prefs.driveModeCohereModelPath.get())
+            when {
+                !CohereModel.isSupported -> UnavailableSttEngine("cohere_unsupported")
+                !file.isFile -> UnavailableSttEngine("cohere_model_not_found")
+                else -> LocalModelSttEngine(context, ENGINE_COHERE) { CohereSpeechModel(file) }
             }
         }
     )
