@@ -122,10 +122,13 @@ class WebAiSearchScraper(private val context: Context) {
 
     private fun asset(name: String) = context.assets.open(name).bufferedReader().use { it.readText() }
 
-    /** Stops the current question, including the page that is still writing. */
+    /**
+     * Stops passing on the current answer. A page that can hold a conversation finishes it silently, because it would
+     * otherwise forget the question.
+     */
     fun cancel() {
         question++
-        views.values.forEach { it.stopLoading() }
+        views.forEach { (source, view) -> if (source.input == null) view.stopLoading() }
     }
 
     fun destroy() {

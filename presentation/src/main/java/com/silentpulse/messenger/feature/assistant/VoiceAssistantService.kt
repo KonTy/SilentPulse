@@ -418,6 +418,8 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         )
         if (!sp.getBoolean("drive_mode_wake_word", false)) {
             Log.d(TAG, "Wake word disabled — stopping self")
+            // Android ends the whole app if a service it started this way stops without showing its notification
+            refreshAssistantNotification()
             stopSelf()
             return START_NOT_STICKY
         }
