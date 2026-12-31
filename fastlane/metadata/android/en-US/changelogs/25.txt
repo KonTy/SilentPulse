@@ -1,0 +1,7 @@
+* Offline speech recognition with Cohere Transcribe, using a model file you import
+* Ask follow-up questions; say "new conversation" or "delete everything" to start over
+* Hardware button or shortcut to talk to the assistant
+* New stock screens: search as you type, typos forgiven, pick several at once, drag to reorder
+* Stock searches are sent to Yahoo as you type
+* Hears normal speech from a meter away
+* Contacts import opens in Download

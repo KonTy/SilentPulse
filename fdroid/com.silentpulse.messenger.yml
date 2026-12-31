@@ -30,6 +30,26 @@ Builds:
     prebuild: sdkmanager 'cmake;3.22.1'
     ndk: 28.2.13676358
 
+  - versionName: 1.3.0
+    versionCode: 25
+    commit: release-1.3.0
+    subdir: presentation
+    submodules: true
+    gradle:
+      - noAnalytics
+    scandelete:
+      - transcribe_cpp/bindings
+      - transcribe_cpp/examples
+      - transcribe_cpp/samples
+      - transcribe_cpp/tests
+      - whisper_cpp/bindings
+      - whisper_cpp/examples
+      - whisper_cpp/models
+      - whisper_cpp/samples
+      - whisper_cpp/tests
+    prebuild: sdkmanager 'cmake;3.22.1'
+    ndk: 28.2.13676358
+
 AllowedAPKSigningKeys: edff1cd55f9351b33ead9f818022b167a5c62806f467314cbbfa525502f9ca3a
 
 AntiFeatures:
@@ -40,5 +60,5 @@ AntiFeatures:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^release-
-CurrentVersion: 1.1.1
-CurrentVersionCode: 22
+CurrentVersion: 1.3.0
+CurrentVersionCode: 25

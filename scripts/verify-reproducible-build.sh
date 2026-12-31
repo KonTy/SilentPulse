@@ -26,7 +26,7 @@ for name in build-a build-second-path; do
   # Full (non-shallow) clones: ggml derives its build number from git history.
   git clone --quiet "$SRC" "$dir"
   git -C "$dir" checkout --quiet --detach "$REV"
-  git -C "$dir" submodule update --init --recursive --quiet -- whisper_cpp
+  git -C "$dir" submodule update --init --recursive --quiet -- whisper_cpp transcribe_cpp
   echo "sdk.dir=$SDK" > "$dir/local.properties"
   (
     cd "$dir"
