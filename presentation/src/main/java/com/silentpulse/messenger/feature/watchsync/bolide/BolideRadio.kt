@@ -17,6 +17,8 @@ internal interface BolideLink : LinkChannel {
     suspend fun bond()
     /** Prepares the link for [send] and [receive]. */
     suspend fun open()
+    /** Saves power between two messages. They still work, only slower. */
+    fun rest()
     fun close()
 }
 

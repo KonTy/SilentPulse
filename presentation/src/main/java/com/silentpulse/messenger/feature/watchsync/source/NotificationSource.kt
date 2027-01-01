@@ -103,7 +103,7 @@ internal object NotificationSelection {
     private const val MAX_APP = 60
     private const val MAX_TITLE = 200
     private const val MAX_TEXT = 500
-    private const val NEVER = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or
+    const val NEVER = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or
         Notification.FLAG_LOCAL_ONLY
 
     fun select(

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import javax.inject.Inject
 
 /** Snapshot of a notification for voice presentation by the assistant. */
@@ -124,6 +125,9 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
         /** The instance that may read notifications now, null until Android has connected it. */
         val connected: StateFlow<SilentPulseNotificationListener?> = _connected
+
+        /** Called with each posted notification, and with null when one is gone or all may have changed. */
+        val observers: MutableSet<(StatusBarNotification?) -> Unit> = CopyOnWriteArraySet()
 
         /**
          * Find the active nav notification from [pkg] and fire its Stop action.
@@ -250,6 +254,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         listenerConnected = true
         _connected.value = this
+        observers.forEach { it(null) }
         // Invalidate any cached STT engine so the factory picks the right engine
         // (fixes stale Whisper cache after preference/code changes)
         stopReading()
@@ -269,6 +274,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         Timber.d("Drive Mode: notification posted")
         if (sbn == null) return
+        observers.forEach { it(sbn) }
 
         storedNotifications[sbn.key] = sbn
         if (storedNotifications.size > 50) {
@@ -366,6 +372,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
+        observers.forEach { it(null) }
         sbn?.key?.let { clearStoredNotification(it) }
         if (waitingMessage?.sbn?.key == sbn?.key) waitingMessage = null
     }

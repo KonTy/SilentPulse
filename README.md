@@ -231,6 +231,8 @@ watch, the finished read stays in memory for about an hour, for its next sync.
 
 - **BolideOS:** start “Sync now” on the watch, then tap Pair a watch. From then on Android 12 and later wake
   SilentPulse when the watch is near. Older versions need a small background service, with a silent notification.
+  How often it syncs is chosen on the watch. With Instant the two stay connected, and SilentPulse sends each change as
+  Android reports it. Only then does it listen for changes.
 - **Garmin:** for the MicroCore app on the watch. Paste its key, and SilentPulse waits for the watch in that same
   background service. Everything it sends is encrypted with the key.
 

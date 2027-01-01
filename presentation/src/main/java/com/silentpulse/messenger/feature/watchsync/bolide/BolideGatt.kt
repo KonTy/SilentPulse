@@ -158,6 +158,10 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         }
     }
 
+    override fun rest() {
+        gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
+    }
+
     @Suppress("DEPRECATION") // The replacements need Android 13.
     override suspend fun send(message: ByteArray) {
         val gatt = checkNotNull(gatt)

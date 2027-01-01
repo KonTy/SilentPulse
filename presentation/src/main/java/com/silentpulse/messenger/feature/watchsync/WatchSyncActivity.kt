@@ -229,19 +229,19 @@ class WatchSyncActivity : QkThemedActivity() {
 
     private fun toggle(kind: DataKind) {
         val on = !settings.sends(kind)
-        settings.setSends(kind, on)
-        if (!on || allowed(kind)) return
+        if (!on || allowed(kind)) return settings.setSends(kind, on)
         when (kind) {
-            DataKind.NOTIFICATIONS -> askNotificationAccess()
+            DataKind.NOTIFICATIONS -> {
+                settings.setSends(kind, true)
+                askNotificationAccess()
+            }
             DataKind.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
             DataKind.CONTACTS -> contactsPermission.launch(Manifest.permission.READ_CONTACTS)
         }
     }
 
     private fun permissionAnswered(kind: DataKind) {
-        if (allowed(kind)) return
-        settings.setSends(kind, false)
-        showDenied()
+        if (allowed(kind)) settings.setSends(kind, true) else showDenied()
     }
 
     private fun askNotificationAccess() {
@@ -336,11 +336,17 @@ class WatchSyncActivity : QkThemedActivity() {
         when (state) {
             BolideSync.State.CONNECTING -> return getString(R.string.watch_sync_connecting)
             BolideSync.State.SYNCING -> return getString(R.string.watch_sync_syncing)
-            BolideSync.State.IDLE, BolideSync.State.WAITING -> Unit
+            BolideSync.State.IDLE, BolideSync.State.WAITING, BolideSync.State.LIVE -> Unit
         }
         val last = settings.bolideLastSync
         val problem = settings.bolideProblem
         return listOfNotNull(
+            when {
+                state == BolideSync.State.LIVE -> getString(R.string.watch_sync_live)
+                settings.bolideLive -> getString(R.string.watch_sync_live_away)
+                last != 0L -> getString(R.string.watch_sync_scheduled)
+                else -> null
+            },
             if (last == 0L) getString(R.string.watch_sync_never) else lastSync(last),
             notSent(settings.bolideNotSent),
             when {

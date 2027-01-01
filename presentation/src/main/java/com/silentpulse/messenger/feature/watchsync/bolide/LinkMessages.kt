@@ -13,7 +13,10 @@ import java.io.IOException
 internal class LinkSet(val kind: DataKind, val digest: String, val messages: List<ByteArray>)
 
 internal sealed interface WatchMessage {
-    data class Hello(val version: Int, val name: String?, val digests: Map<String, String>) : WatchMessage
+    /** With [live] the watch wants to stay connected and get every change. */
+    data class Hello(
+        val version: Int, val name: String?, val digests: Map<String, String>, val live: Boolean
+    ) : WatchMessage
     data class Ack(val of: String, val digest: String?, val ok: Boolean) : WatchMessage
 }
 
@@ -66,7 +69,8 @@ internal object LinkMessages {
                 name = fields["name"] as? String,
                 digests = (fields["digests"] as? Map<*, *>).orEmpty().entries.mapNotNull { (kind, digest) ->
                     if (kind is String && digest is String) kind to digest else null
-                }.toMap()
+                }.toMap(),
+                live = fields["live"] == true
             )
             "ack" -> WatchMessage.Ack(
                 of = fields["of"] as? String ?: return null,

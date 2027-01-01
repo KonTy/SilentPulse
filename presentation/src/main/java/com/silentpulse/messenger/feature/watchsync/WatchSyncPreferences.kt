@@ -19,11 +19,28 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
         context.getSharedPreferences("watch_sync", Context.MODE_PRIVATE)
     )
 
+    private companion object {
+        const val EXCLUDED_APPS = "excluded_apps"
+        const val HIDE_TEXT = "hide_text"
+    }
+
     /** Fires on the main thread after each change. */
     val changes: Flow<Unit> = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    /** Calls [onChange] with the kind whose choices the user changed, until what it returns is closed. */
+    fun observeChoices(onChange: (DataKind) -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                EXCLUDED_APPS, HIDE_TEXT -> onChange(DataKind.NOTIFICATIONS)
+                else -> DataKind.values().firstOrNull { sendKey(it) == key }?.let(onChange)
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     data class Watch(val address: String, val name: String)
@@ -42,6 +59,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
                 putString("bolide_address", value?.address)
                 putString("bolide_name", value?.name)
                 remove("bolide_last_sync")
+                remove("bolide_live")
                 remove("bolide_problem")
                 remove("bolide_not_sent")
             }
@@ -54,6 +72,9 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     val bolideLastSync: Long get() = preferences.getLong("bolide_last_sync", 0)
 
+    /** At the last sync the watch asked to stay connected. */
+    val bolideLive: Boolean get() = preferences.getBoolean("bolide_live", false)
+
     val bolideProblem: SyncProblem?
         get() = preferences.getString("bolide_problem", null)?.let { name ->
             SyncProblem.values().firstOrNull { it.name == name }
@@ -64,8 +85,9 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     /** Once another watch is chosen, what this one still reports is dropped. */
     inner class BolidePairing internal constructor() {
-        fun synced(time: Long, notSent: Set<DataKind>) = save {
+        fun synced(time: Long, notSent: Set<DataKind>, live: Boolean = false) = save {
             putLong("bolide_last_sync", time)
+            putBoolean("bolide_live", live)
             putStringSet("bolide_not_sent", notSent.mapTo(HashSet()) { it.name })
             remove("bolide_problem")
         }
@@ -142,17 +164,19 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
         }
     }
 
-    fun sends(kind: DataKind) = preferences.getBoolean("send_${kind.wireName}", false)
+    fun sends(kind: DataKind) = preferences.getBoolean(sendKey(kind), false)
 
-    fun setSends(kind: DataKind, on: Boolean) = edit { putBoolean("send_${kind.wireName}", on) }
+    fun setSends(kind: DataKind, on: Boolean) = edit { putBoolean(sendKey(kind), on) }
+
+    private fun sendKey(kind: DataKind) = "send_${kind.wireName}"
 
     var excludedApps: Set<String>
-        get() = preferences.getStringSet("excluded_apps", null).orEmpty().toSet()
-        set(value) = edit { putStringSet("excluded_apps", value) }
+        get() = preferences.getStringSet(EXCLUDED_APPS, null).orEmpty().toSet()
+        set(value) = edit { putStringSet(EXCLUDED_APPS, value) }
 
     var hideText: Boolean
-        get() = preferences.getBoolean("hide_text", false)
-        set(value) = edit { putBoolean("hide_text", value) }
+        get() = preferences.getBoolean(HIDE_TEXT, false)
+        set(value) = edit { putBoolean(HIDE_TEXT, value) }
 
     private fun kinds(key: String): Set<DataKind> {
         val names = preferences.getStringSet(key, null).orEmpty()

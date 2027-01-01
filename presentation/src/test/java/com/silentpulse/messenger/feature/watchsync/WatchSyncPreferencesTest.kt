@@ -20,6 +20,23 @@ class WatchSyncPreferencesTest {
     }
 
     @Test
+    fun `only the user's choices are told, until closed`() {
+        val told = ArrayList<DataKind>()
+        val observing = preferences.observeChoices { told += it }
+        preferences.setSends(DataKind.CALENDAR, true)
+        preferences.setSends(DataKind.CALENDAR, true)
+        preferences.excludedApps = setOf("bank")
+        preferences.hideText = true
+        preferences.bolidePairing.synced(5, emptySet(), live = true)
+        assertEquals(listOf(DataKind.CALENDAR, DataKind.NOTIFICATIONS, DataKind.NOTIFICATIONS), told)
+        assertTrue(preferences.bolideLive)
+        observing.close()
+        preferences.hideText = false
+        assertEquals(3, told.size)
+        assertTrue(memory.listeners.isEmpty())
+    }
+
+    @Test
     fun `only a whole key is accepted and white space does not matter`() {
         assertFalse(preferences.setGarminKey("12 34"))
         assertFalse(preferences.setGarminKey("x".repeat(64)))

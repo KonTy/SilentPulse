@@ -1,9 +1,11 @@
 package com.silentpulse.messenger.feature.watchsync
 
 import android.content.SharedPreferences
+import java.util.concurrent.CopyOnWriteArraySet
 
 internal class MemoryPreferences : SharedPreferences {
     val values = HashMap<String, Any?>()
+    val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
     override fun getAll(): MutableMap<String, *> = values
     override fun contains(key: String) = key in values
@@ -15,13 +17,16 @@ internal class MemoryPreferences : SharedPreferences {
     @Suppress("UNCHECKED_CAST")
     override fun getStringSet(key: String, fallback: MutableSet<String>?) =
         values[key] as MutableSet<String>? ?: fallback
-    override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
-    override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) = Unit
+    override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) { listeners += l }
+    override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) { listeners -= l }
 
     override fun edit() = object : SharedPreferences.Editor {
         private val changes = ArrayList<() -> Unit>()
         private fun put(key: String, value: Any?) = apply {
-            changes += { if (value == null) values.remove(key) else values[key] = value }
+            changes += {
+                val before = if (value == null) values.remove(key) else values.put(key, value)
+                if (before != value) listeners.forEach { it.onSharedPreferenceChanged(this@MemoryPreferences, key) }
+            }
         }
         override fun putString(key: String, value: String?) = put(key, value)
         override fun putStringSet(key: String, value: MutableSet<String>?) = put(key, value?.toSet())

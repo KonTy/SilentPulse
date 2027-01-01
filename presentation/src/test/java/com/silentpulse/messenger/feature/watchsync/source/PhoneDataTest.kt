@@ -247,6 +247,16 @@ class PhoneDataTest {
         assertEquals("first", timed.read(1) { "second" })
     }
 
+    @Test
+    fun `updates of what no watch shows pass only once`() {
+        val filter = NotificationFilter()
+        assertTrue(filter.matters("song", isSendable = true))
+        assertTrue("it may have to go", filter.matters("song", isSendable = false))
+        assertFalse(filter.matters("song", isSendable = false))
+        assertTrue(filter.matters("song", isSendable = true))
+        assertTrue(filter.matters("song", isSendable = false))
+    }
+
     private fun rows(cursor: Cursor): Context {
         val resolver = mock(ContentResolver::class.java) { cursor }
         return mock(Context::class.java) { resolver }

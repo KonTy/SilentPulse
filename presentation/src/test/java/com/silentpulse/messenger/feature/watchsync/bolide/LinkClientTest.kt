@@ -42,6 +42,47 @@ class LinkClientTest {
         assertEquals(listOf("hello", "sync_complete"), watch.received.map { it["type"] })
     }
 
+    private fun live(act: suspend (LinkClient) -> Unit) = runBlocking {
+        watch.live = true
+        val client = LinkClient(watch, data, answerMs = 200, now = { now }, zone = { TimeZone.getTimeZone("UTC") })
+        var isLive = false
+        client.sync { isLive = true; assertEquals("before reading", 1, watch.received.size) }
+        assertTrue(isLive)
+        watch.received.clear()
+        act(client)
+    }
+
+    @Test
+    fun `a live watch gets only the sets that changed, each batch with an end`() = live { client ->
+        val all = DataKind.values().toSet()
+        assertTrue(client.update(all).sent.isEmpty())
+        assertTrue(watch.received.isEmpty())
+        data.events = emptyList()
+        assertEquals(setOf(DataKind.CALENDAR), client.update(all).sent)
+        assertEquals(listOf("calendar", "sync_complete"), watch.received.map { it["type"] })
+        assertTrue(client.update(all).sent.isEmpty())
+    }
+
+    @Test
+    fun `a live update that fails is tried again with the next one`() = live { client ->
+        data.contacts = emptyList()
+        watch.refuses = "contacts"
+        assertEquals(setOf(DataKind.CONTACTS), client.update(setOf(DataKind.CONTACTS)).notSent)
+        assertEquals("another kind does not hide it",
+            setOf(DataKind.CONTACTS), client.update(setOf(DataKind.CALENDAR)).notSent)
+        watch.refuses = null
+        assertEquals(LinkReport("Test watch", setOf(DataKind.CONTACTS), emptySet()),
+            client.update(setOf(DataKind.CONTACTS)))
+    }
+
+    @Test
+    fun `without live the watch is not asked for more`() = runBlocking {
+        for (value in listOf(null, false, "true")) {
+            watch.live = value
+            LinkClient(watch, data, answerMs = 200).sync { fail("$value") }
+        }
+    }
+
     @Test
     fun `hello carries the clock and the zone`() {
         sync()
@@ -171,6 +212,7 @@ class LinkClientTest {
         val sizes = HashMap<String, MutableList<Int>>()
         var version = 1
         var silent = false
+        var live: Any? = null
         var acceptsEnd = true
         var refuses: String? = null
         var chatter: String? = null
@@ -192,7 +234,7 @@ class LinkClientTest {
             chatter?.let { answers.send(it.toByteArray()) }
             when (val type = fields["type"] as String) {
                 "hello" -> answer(mapOf(
-                    "type" to "hello_ack", "v" to version, "name" to "Test watch", "battery" to 80, "extra" to null,
+                    "type" to "hello_ack", "v" to version, "name" to "Test watch", "battery" to 80, "extra" to null, "live" to live,
                     "digests" to stored.mapValues { it.value.first }
                 ))
                 "sync_complete" -> answer(mapOf("type" to "ack", "of" to type, "digest" to "", "ok" to acceptsEnd))

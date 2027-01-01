@@ -18,7 +18,7 @@ internal interface LinkChannel {
 /** [notSent] is what could not be read on the phone or was refused by the watch. */
 internal data class LinkReport(val watchName: String?, val sent: Set<DataKind>, val notSent: Set<DataKind>)
 
-/** The phone's side of one sync. Sends only what differs from what the watch says it holds. */
+/** The phone's side of one connection. Sends only what differs from what the watch holds. */
 internal class LinkClient(
     private val channel: LinkChannel,
     private val data: PhoneData,
@@ -32,27 +32,55 @@ internal class LinkClient(
         const val CALENDAR_DAYS = 32
     }
 
-    suspend fun sync(): LinkReport {
+    private val held = HashMap<String, String>()
+    private val notSent = LinkedHashSet<DataKind>()
+    private var watchName: String? = null
+
+    /** Sends everything once. [onLive] is called before anything is read if the watch will take [update]s after it. */
+    suspend fun sync(onLive: () -> Unit = {}): LinkReport {
         channel.send(LinkMessages.hello(now(), zone().id))
         val hello = answer { it as? WatchMessage.Hello }
         if (hello.version != LinkMessages.VERSION) {
             throw SyncException(SyncProblem.OTHER_VERSION, "link version ${hello.version}")
         }
+        held += hello.digests
+        watchName = hello.name
+        if (hello.live) onLive()
+        val sent = send(DataKind.values().toSet())
+        complete()
+        return LinkReport(watchName, sent, notSent.toSet())
+    }
+
+    /** Sends those of [kinds] that changed. Without any, the watch hears nothing. */
+    suspend fun update(kinds: Set<DataKind>): LinkReport {
+        val sent = send(kinds)
+        if (sent.isNotEmpty()) complete()
+        return LinkReport(watchName, sent, notSent.toSet())
+    }
+
+    /** Returns only once the connection is gone, by throwing. What the watch says in between is of no interest. */
+    suspend fun idle(): Nothing {
+        while (true) channel.receive()
+    }
+
+    private suspend fun send(kinds: Set<DataKind>): Set<DataKind> {
         val sent = LinkedHashSet<DataKind>()
-        val notSent = LinkedHashSet<DataKind>()
-        for (kind in DataKind.values()) {
+        for (kind in kinds) {
             val set = read(kind)
-            when {
-                set == null -> notSent += kind
-                set.digest == hello.digests[kind.wireName] -> Unit
-                send(set) -> sent += kind
-                else -> notSent += kind
+            val isSame = set != null && set.digest == held[kind.wireName]
+            if (set != null && !isSame && send(set)) {
+                held[kind.wireName] = set.digest
+                sent += kind
             }
+            if (isSame || kind in sent) notSent -= kind else notSent += kind
         }
+        return sent
+    }
+
+    private suspend fun complete() {
         channel.send(LinkMessages.syncComplete())
         val end = answer { message -> (message as? WatchMessage.Ack)?.takeIf { it.of == LinkMessages.SYNC_COMPLETE } }
         if (!end.ok) throw SyncException(SyncProblem.WATCH_ERROR, "the watch did not accept the sync")
-        return LinkReport(hello.name, sent, notSent)
     }
 
     private suspend fun read(kind: DataKind): LinkSet? = when (kind) {

@@ -7,13 +7,17 @@ import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import com.silentpulse.messenger.feature.watchsync.releaseEach
+import com.silentpulse.messenger.feature.watchsync.source.AndroidPhoneChanges
+import com.silentpulse.messenger.feature.watchsync.source.PhoneChanges
 import com.silentpulse.messenger.feature.watchsync.source.PhoneData
 import com.silentpulse.messenger.feature.watchsync.source.SelectedPhoneData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -35,17 +39,24 @@ class BolideSync internal constructor(
     private val preferences: WatchSyncPreferences,
     private val data: PhoneData,
     private val radio: BolideRadio,
+    private val changes: PhoneChanges,
+    private val delays: PendingChanges.Delays = PendingChanges.Delays(),
+    private val retryMs: Long = RETRY_MS,
     private val elapsed: () -> Long
 ) {
     @Inject constructor(
         context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess,
-        data: SelectedPhoneData.Factory
+        data: SelectedPhoneData.Factory, changes: AndroidPhoneChanges
     ) : this(
         preferences, data.create(SelectedPhoneData.Limits.BOLIDE),
-        AndroidBolideRadio(context, bluetooth, preferences), SystemClock::elapsedRealtime
+        AndroidBolideRadio(context, bluetooth, preferences), changes, elapsed = SystemClock::elapsedRealtime
     )
 
-    enum class State { IDLE, WAITING, CONNECTING, SYNCING }
+    enum class State {
+        IDLE, WAITING, CONNECTING, SYNCING,
+        /** Connected, and every change goes to the watch at once. */
+        LIVE
+    }
 
     enum class Trigger {
         /** The user asked for it and is there to confirm the pairing. */
@@ -62,6 +73,10 @@ class BolideSync internal constructor(
         const val SESSION_MS = 180_000L
         /** The end of a sync can look to Android as if the watch came back. */
         const val SEEN_AGAIN_MS = 60_000L
+        /** After a live connection that broke sooner than this, the next waits longer and longer. */
+        const val STABLE_MS = 60_000L
+        /** About three minutes, in which a live watch can restart its sync. */
+        const val LIVE_RETRIES = 6
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -80,7 +95,7 @@ class BolideSync internal constructor(
 
     val state: StateFlow<State> = _state
 
-    /** After every sync: what went wrong, or null. */
+    /** When nothing runs any more: what went wrong, or null. */
     val finished: SharedFlow<SyncProblem?> = _finished
 
     val isPaired: Boolean get() = radio.isPaired
@@ -109,10 +124,20 @@ class BolideSync internal constructor(
         var problem: SyncProblem? = null
         try {
             _state.value = if (trigger == Trigger.WAIT) State.WAITING else State.CONNECTING
-            val report = syncWithRetries(trigger, attempt)
-            currentCoroutineContext().ensureActive()
-            syncedAt = elapsed()
-            attempt.pairing.synced(System.currentTimeMillis(), report.notSent)
+            var liveMs = syncWithRetries(trigger, attempt)
+            var broken = 0
+            while (liveMs != null) {
+                attempt.isWaiting = true
+                _state.value = State.WAITING
+                broken = if (liveMs >= STABLE_MS) 0 else broken + 1
+                if (broken > 0) delay(retryMs shl minOf(broken, LIVE_RETRIES) - 1)
+                liveMs = try {
+                    syncWithRetries(Trigger.WAIT, attempt)
+                } catch (e: SyncException) {
+                    if (!e.isPassing && e.problem != SyncProblem.NOT_FOUND || broken >= LIVE_RETRIES) throw e
+                    0
+                }
+            }
         } catch (e: SyncException) {
             currentCoroutineContext().ensureActive() // A cancelled attempt has nothing to report.
             Timber.w("watch sync: ${e.problem} ${e.message}")
@@ -124,40 +149,80 @@ class BolideSync internal constructor(
         _finished.tryEmit(problem)
     }
 
-    private suspend fun syncWithRetries(trigger: Trigger, attempt: Attempt): LinkReport {
+    /** How long the watch stayed connected after the sync, or null if it did not ask for that. */
+    private suspend fun syncWithRetries(trigger: Trigger, attempt: Attempt): Long? {
         var patiently = trigger == Trigger.WAIT
         for (count in 1..ATTEMPTS) {
             try {
                 return sync(trigger, patiently, attempt)
             } catch (e: SyncException) {
-                val passing = e.problem == SyncProblem.INTERRUPTED || e.problem == SyncProblem.NO_SYNC_SERVICE
-                if (!passing || count == ATTEMPTS) throw e
+                if (!e.isPassing || count == ATTEMPTS) throw e
             }
             patiently = false
-            delay(RETRY_MS)
+            delay(retryMs)
         }
         error("unreachable")
     }
 
-    private suspend fun sync(trigger: Trigger, patiently: Boolean, attempt: Attempt): LinkReport {
+    private val SyncException.isPassing
+        get() = problem == SyncProblem.INTERRUPTED || problem == SyncProblem.NO_SYNC_SERVICE
+
+    private suspend fun sync(trigger: Trigger, patiently: Boolean, attempt: Attempt): Long? {
         val link = radio.link()
         val byUser = trigger == Trigger.USER
         if (!byUser && !isPaired) throw SyncException(SyncProblem.NOT_PAIRED, "not paired")
         var awake = if (patiently) null else radio.keepAwake(SESSION_MS)
+        val pending = PendingChanges(delays, radio::keepAwake)
+        var observing: AutoCloseable? = null
         try {
             link.connect(patiently)
             attempt.isWaiting = false
             if (awake == null) awake = radio.keepAwake(SESSION_MS)
             _state.value = State.SYNCING
-            return withTimeoutOrNull(SESSION_MS) {
+            val client = LinkClient(link, data)
+            val report = withTimeoutOrNull(SESSION_MS) {
                 if (byUser) link.bond()
                 link.open()
-                LinkClient(link, data).sync()
+                client.sync(onLive = { observing = changes.observe(pending) })
             } ?: throw SyncException(SyncProblem.INTERRUPTED, "sync took too long")
+            currentCoroutineContext().ensureActive()
+            attempt.pairing.synced(System.currentTimeMillis(), report.notSent, live = observing != null)
+            syncedAt = elapsed()
+            if (observing == null) return null
+
+            val since = elapsed()
+            link.rest()
+            _state.value = State.LIVE
+            awake.close()
+            stayLive(client, pending, attempt, report)
+            syncedAt = null // The watch may come back at any moment.
+            return elapsed() - since
         } catch (e: SecurityException) { // The permission was just taken away.
             throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")
         } finally {
-            releaseEach({ link.close() }, { awake?.close() })
+            releaseEach({ observing?.close() }, { pending.close() }, { link.close() }, { awake?.close() })
+        }
+    }
+
+    /** Sends each change until the connection ends, which is no failure: the watch left or stopped asking for it. */
+    private suspend fun stayLive(client: LinkClient, pending: PendingChanges, attempt: Attempt, first: LinkReport) {
+        var notSent = first.notSent
+        try {
+            while (true) {
+                val batch = coroutineScope {
+                    val idle = launch { client.idle() }
+                    pending.next().also { idle.cancelAndJoin() }
+                } ?: return
+                val report = batch.use {
+                    radio.keepAwake(SESSION_MS).use { withTimeoutOrNull(SESSION_MS) { client.update(batch.kinds) } }
+                } ?: return
+                if (report.sent.isEmpty() && report.notSent == notSent) continue
+                notSent = report.notSent
+                currentCoroutineContext().ensureActive()
+                attempt.pairing.synced(System.currentTimeMillis(), notSent, live = true)
+            }
+        } catch (e: SyncException) {
+            Timber.i("watch sync: live connection ended, ${e.message}")
         }
     }
 }

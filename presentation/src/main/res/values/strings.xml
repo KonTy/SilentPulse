@@ -761,7 +761,7 @@
     <string name="watch_sync_unsupported">This phone has no Bluetooth LE, which watch sync needs.</string>
     <string name="watch_sync_bolide">BolideOS watch</string>
     <string name="watch_sync_bolide_on">Sync with a BolideOS watch</string>
-    <string name="watch_sync_bolide_hint">Syncs over Bluetooth each time the watch looks for the phone</string>
+    <string name="watch_sync_bolide_hint">Choose on the watch how often it syncs: at set times, or instantly</string>
     <string name="watch_sync_pair">Pair a watch</string>
     <string name="watch_sync_pair_hint">On the watch, start “Sync now” first. Then tap here.</string>
     <string name="watch_sync_pair_other">Pair another watch</string>
@@ -774,13 +774,16 @@
     <string name="watch_sync_now">Sync now</string>
     <string name="watch_sync_connecting">Connecting…</string>
     <string name="watch_sync_syncing">Syncing…</string>
+    <string name="watch_sync_live">Connected. Changes go to the watch right away.</string>
+    <string name="watch_sync_live_away">Not connected now. Instant sync goes on when the watch is near.</string>
+    <string name="watch_sync_scheduled">Syncs when the watch asks for it, at the times chosen there</string>
     <string name="watch_sync_never">Not synced yet</string>
     <string name="watch_sync_last">Last sync: %s</string>
     <string name="watch_sync_not_sent">Not sent: %s</string>
     <string name="watch_sync_last_failed">The last try failed. %s</string>
     <string name="watch_sync_problem_bluetooth_off">Bluetooth is off.</string>
     <string name="watch_sync_problem_permission">SilentPulse may not use Bluetooth. Switch the sync off and on again to allow it.</string>
-    <string name="watch_sync_problem_not_paired">The watch is not paired. Forget it in Android’s Bluetooth settings, then pair it again.</string>
+    <string name="watch_sync_problem_not_paired">The watch is not paired. Start “Sync now” on the watch, then tap Sync now here. If that does not help, forget the watch in Android’s Bluetooth settings and try again.</string>
     <string name="watch_sync_problem_not_found">The watch did not answer. Start “Sync now” on the watch and try again.</string>
     <string name="watch_sync_problem_no_service">The watch does not offer this sync. It may need an update.</string>
     <string name="watch_sync_problem_interrupted">The connection broke off. The next sync starts again.</string>
