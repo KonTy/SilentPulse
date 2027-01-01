@@ -1,0 +1,384 @@
+package com.silentpulse.messenger.feature.watchsync
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.companion.CompanionDeviceManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.IntentSender
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.silentpulse.messenger.R
+import com.silentpulse.messenger.common.base.QkThemedActivity
+import com.silentpulse.messenger.common.widget.PreferenceView
+import com.silentpulse.messenger.common.widget.QkButton
+import com.silentpulse.messenger.common.widget.TextInputDialog
+import com.silentpulse.messenger.feature.watchsync.bolide.BolideSync
+import com.silentpulse.messenger.feature.watchsync.garmin.GarminServer
+import com.silentpulse.messenger.feature.watchsync.source.CalendarSource
+import com.silentpulse.messenger.feature.watchsync.source.ContactSource
+import com.silentpulse.messenger.feature.watchsync.source.DataKind
+import com.silentpulse.messenger.feature.watchsync.source.NotificationSource
+import dagger.android.AndroidInjection
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** Settings of the watch sync. Each permission is asked for only when the switch that needs it is turned on. */
+class WatchSyncActivity : QkThemedActivity() {
+
+    @Inject lateinit var settings: WatchSyncPreferences
+    @Inject lateinit var manager: WatchSyncManager
+    @Inject lateinit var bluetooth: BluetoothAccess
+    @Inject lateinit var presence: WatchPresence
+    @Inject lateinit var bolideSync: BolideSync
+    @Inject lateinit var garminServer: GarminServer
+    @Inject lateinit var notificationSource: NotificationSource
+    @Inject lateinit var calendarSource: CalendarSource
+    @Inject lateinit var contactSource: ContactSource
+    @Inject lateinit var notificationApps: NotificationApps
+
+    private val bolide: PreferenceView by lazy { findViewById(R.id.bolide) }
+    private val watch: PreferenceView by lazy { findViewById(R.id.watch) }
+    private val syncNow: QkButton by lazy { findViewById(R.id.syncNow) }
+    private val garmin: PreferenceView by lazy { findViewById(R.id.garmin) }
+    private val garminKey: PreferenceView by lazy { findViewById(R.id.garminKey) }
+    private val apps: PreferenceView by lazy { findViewById(R.id.apps) }
+    private val hideText: PreferenceView by lazy { findViewById(R.id.hideText) }
+
+    private var searching = false
+
+    private val bolidePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (bluetooth.canConnect) setBolide(true) else showDenied()
+    }
+    private val garminPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (bluetooth.canAdvertise) setGarmin(true) else showDenied()
+    }
+    private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionAnswered(DataKind.CALENDAR)
+    }
+    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionAnswered(DataKind.CONTACTS)
+    }
+    private val bluetoothSwitch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (bluetooth.isOn) chooseWatch()
+    }
+    private val watchDialog = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        searching = false
+        val picked = it.data
+        if (it.resultCode == RESULT_OK && picked != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            presence.chosen(picked)?.let(::useWatch)
+        }
+        render()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        AndroidInjection.inject(this)
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.watch_sync_activity)
+        title = getString(R.string.watch_sync_title)
+        showBackButton(true)
+
+        bolide.setOnClickListener { if (settings.bolideEnabled) setBolide(false) else enableBolide() }
+        watch.setOnClickListener { if (settings.watch == null) chooseWatch() else showWatchMenu() }
+        syncNow.setOnClickListener { bolideSync.start(BolideSync.Trigger.USER) }
+        garmin.setOnClickListener { if (settings.garminEnabled) setGarmin(false) else enableGarmin() }
+        garminKey.setOnClickListener { showKeyDialog() }
+        DataKind.values().forEach { kind -> row(kind).setOnClickListener { toggle(kind) } }
+        apps.setOnClickListener { chooseApps() }
+        hideText.setOnClickListener { settings.hideText = !settings.hideText }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                merge(bolideSync.state, garminServer.state, settings.changes).collect { render() }
+            }
+        }
+    }
+
+    private fun enableBolide() = when {
+        !bluetooth.supported -> showLong(R.string.watch_sync_unsupported)
+        bluetooth.canConnect -> setBolide(true)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            bolidePermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        else -> Unit
+    }
+
+    private fun setBolide(on: Boolean) {
+        settings.bolideEnabled = on
+        manager.apply()
+    }
+
+    private fun enableGarmin() = when {
+        !bluetooth.supported -> showLong(R.string.watch_sync_unsupported)
+        bluetooth.canAdvertise -> setGarmin(true)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> garminPermissions.launch(
+            arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+        )
+        else -> Unit
+    }
+
+    private fun setGarmin(on: Boolean) {
+        settings.garminEnabled = on
+        manager.apply()
+        if (on && settings.garminKey == null) showKeyDialog()
+    }
+
+    private fun chooseWatch() {
+        when {
+            !bluetooth.isOn -> bluetoothSwitch.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            presence.canChoose && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> searchWatch()
+            else -> choosePairedDevice()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun searchWatch() {
+        searching = true
+        render()
+        presence.choose(this, object : CompanionDeviceManager.Callback() {
+            @Deprecated("Android 13 and later still call it")
+            override fun onDeviceFound(chooser: IntentSender) =
+                watchDialog.launch(IntentSenderRequest.Builder(chooser).build())
+
+            override fun onFailure(error: CharSequence?) {
+                searching = false
+                showLong(R.string.watch_sync_pair_failed)
+                render()
+            }
+        })
+    }
+
+    /** For phones without Android's own search. */
+    @SuppressLint("MissingPermission") // The switch above this row asked for it.
+    private fun choosePairedDevice() {
+        val devices = bluetooth.adapter?.bondedDevices.orEmpty().toList()
+        if (devices.isEmpty()) {
+            showLong(R.string.watch_sync_pair_in_android)
+            open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.watch_sync_pair)
+            .setItems(devices.map { it.name ?: it.address }.toTypedArray()) { _, index -> useWatch(devices[index]) }
+            .setNegativeButton(R.string.button_cancel, null)
+            .show()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun useWatch(device: BluetoothDevice) {
+        if (!bluetooth.canConnect) return
+        manager.setWatch(WatchSyncPreferences.Watch(device.address, device.name ?: getString(R.string.watch_sync_bolide)))
+        bolideSync.start(BolideSync.Trigger.USER)
+    }
+
+    private fun showWatchMenu() {
+        val options = arrayOf(getString(R.string.watch_sync_pair_other), getString(R.string.watch_sync_remove))
+        AlertDialog.Builder(this)
+            .setTitle(settings.watch?.name)
+            .setItems(options) { _, index ->
+                if (index == 0) {
+                    chooseWatch()
+                } else {
+                    manager.removeWatch()
+                    showLong(R.string.watch_sync_removed)
+                }
+            }
+            .setNegativeButton(R.string.button_cancel, null)
+            .show()
+    }
+
+    private fun showKeyDialog() {
+        TextInputDialog(this, getString(R.string.watch_sync_garmin_key)) { text ->
+            when {
+                text.isBlank() -> settings.removeGarminKey()
+                !settings.setGarminKey(text) -> showLong(R.string.watch_sync_garmin_key_wrong)
+            }
+            manager.apply()
+        }.show()
+    }
+
+    private fun row(kind: DataKind): PreferenceView = findViewById(when (kind) {
+        DataKind.NOTIFICATIONS -> R.id.notifications
+        DataKind.CALENDAR -> R.id.calendar
+        DataKind.CONTACTS -> R.id.contacts
+    })
+
+    private fun allowed(kind: DataKind) = when (kind) {
+        DataKind.NOTIFICATIONS -> notificationSource.allowed
+        DataKind.CALENDAR -> calendarSource.allowed
+        DataKind.CONTACTS -> contactSource.allowed
+    }
+
+    private fun toggle(kind: DataKind) {
+        val allowed = allowed(kind)
+        settings.setSends(kind, !allowed || !settings.sends(kind))
+        if (allowed) return
+        when (kind) {
+            DataKind.NOTIFICATIONS -> askNotificationAccess()
+            DataKind.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+            DataKind.CONTACTS -> contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    private fun permissionAnswered(kind: DataKind) {
+        if (allowed(kind)) return
+        settings.setSends(kind, false)
+        showDenied()
+    }
+
+    private fun askNotificationAccess() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.watch_sync_access_title)
+            .setMessage(R.string.watch_sync_access_message)
+            .setPositiveButton(R.string.watch_sync_access_open) { _, _ ->
+                open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+            .setNegativeButton(R.string.button_cancel) { _, _ -> settings.setSends(DataKind.NOTIFICATIONS, false) }
+            .setOnCancelListener { settings.setSends(DataKind.NOTIFICATIONS, false) }
+            .show()
+    }
+
+    private fun showDenied() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.watch_sync_permission_title)
+            .setMessage(R.string.watch_sync_permission_message)
+            .setPositiveButton(R.string.watch_sync_permission_open) { _, _ ->
+                open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            }
+            .setNegativeButton(R.string.button_cancel, null)
+            .show()
+    }
+
+    private fun chooseApps() {
+        lifecycleScope.launch {
+            val choices = notificationApps.list(settings.excludedApps)
+            val excluded = settings.excludedApps.toMutableSet()
+            AlertDialog.Builder(this@WatchSyncActivity)
+                .setTitle(R.string.watch_sync_apps)
+                .setMultiChoiceItems(
+                    choices.map { it.label }.toTypedArray(),
+                    BooleanArray(choices.size) { choices[it].packageName !in excluded }
+                ) { _, index, on ->
+                    if (on) excluded -= choices[index].packageName else excluded += choices[index].packageName
+                }
+                .setPositiveButton(R.string.button_save) { _, _ -> settings.excludedApps = excluded }
+                .setNegativeButton(R.string.button_cancel, null)
+                .show()
+        }
+    }
+
+    private fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun showLong(text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun render() {
+        val state = bolideSync.state.value
+        val chosen = settings.watch
+        bolide.checkbox.isChecked = settings.bolideEnabled
+        watch.isVisible = settings.bolideEnabled
+        watch.title = chosen?.name ?: getString(R.string.watch_sync_pair)
+        watch.summary = when {
+            searching -> getString(R.string.watch_sync_searching)
+            chosen == null -> getString(R.string.watch_sync_pair_hint)
+            else -> bolideStatus(state)
+        }
+        syncNow.isVisible = settings.bolideEnabled && chosen != null
+        syncNow.isEnabled = state == BolideSync.State.IDLE || state == BolideSync.State.WAITING
+
+        garmin.checkbox.isChecked = settings.garminEnabled
+        garmin.summary = garminStatus()
+        garminKey.isVisible = settings.garminEnabled
+        garminKey.summary = getString(
+            if (settings.garminKey == null) R.string.watch_sync_garmin_key_hint
+            else R.string.watch_sync_garmin_key_saved
+        )
+
+        for (kind in DataKind.values()) {
+            val wanted = settings.sends(kind)
+            val allowed = allowed(kind)
+            row(kind).checkbox.isChecked = wanted && allowed
+            row(kind).summary = if (wanted && !allowed) getString(R.string.watch_sync_not_allowed) else null
+        }
+        val sendsNotifications = settings.sends(DataKind.NOTIFICATIONS)
+        apps.isVisible = sendsNotifications
+        apps.summary = settings.excludedApps.size.let { count ->
+            if (count == 0) getString(R.string.watch_sync_apps_all)
+            else resources.getQuantityString(R.plurals.watch_sync_apps_excluded, count, count)
+        }
+        hideText.isVisible = sendsNotifications
+        hideText.checkbox.isChecked = settings.hideText
+    }
+
+    private fun bolideStatus(state: BolideSync.State): String {
+        when (state) {
+            BolideSync.State.CONNECTING -> return getString(R.string.watch_sync_connecting)
+            BolideSync.State.SYNCING -> return getString(R.string.watch_sync_syncing)
+            BolideSync.State.IDLE, BolideSync.State.WAITING -> Unit
+        }
+        val last = settings.bolideLastSync
+        val problem = settings.bolideProblem
+        val notSent = settings.bolideNotSent
+        return listOfNotNull(
+            if (last == 0L) getString(R.string.watch_sync_never) else lastSync(last),
+            notSent.takeIf { it.isNotEmpty() }?.let { kinds ->
+                getString(R.string.watch_sync_not_sent, kinds.joinToString { row(it).title.orEmpty() })
+            },
+            when {
+                problem != null -> getString(R.string.watch_sync_last_failed, getString(problem.text))
+                last == 0L && !bolideSync.isPaired -> getString(R.string.watch_sync_not_paired)
+                else -> null
+            }
+        ).joinToString("\n")
+    }
+
+    private fun garminStatus(): String {
+        if (!settings.garminEnabled || settings.garminKey == null) return getString(R.string.watch_sync_garmin_hint)
+        return listOfNotNull(
+            when {
+                !bluetooth.isOn -> getString(R.string.watch_sync_problem_bluetooth_off)
+                garminServer.state.value == GarminServer.State.UNAVAILABLE ->
+                    getString(R.string.watch_sync_garmin_unavailable)
+                garminServer.state.value == GarminServer.State.WAITING -> getString(R.string.watch_sync_garmin_waiting)
+                else -> null
+            },
+            settings.garminLastSync.let { if (it == 0L) getString(R.string.watch_sync_never) else lastSync(it) }
+        ).joinToString("\n")
+    }
+
+    private fun lastSync(time: Long) = getString(
+        R.string.watch_sync_last,
+        DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+    )
+
+    private val SyncProblem.text
+        get() = when (this) {
+            SyncProblem.BLUETOOTH_OFF -> R.string.watch_sync_problem_bluetooth_off
+            SyncProblem.NO_PERMISSION -> R.string.watch_sync_problem_permission
+            SyncProblem.NOT_PAIRED -> R.string.watch_sync_problem_not_paired
+            SyncProblem.NOT_FOUND -> R.string.watch_sync_problem_not_found
+            SyncProblem.NO_SYNC_SERVICE -> R.string.watch_sync_problem_no_service
+            SyncProblem.INTERRUPTED -> R.string.watch_sync_problem_interrupted
+            SyncProblem.WATCH_ERROR -> R.string.watch_sync_problem_watch
+            SyncProblem.OTHER_VERSION -> R.string.watch_sync_problem_version
+        }
+}

@@ -38,6 +38,26 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Watch sync, all asked for only when the user switches it on -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
+    <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
     <!-- INTERNET is required for voice-assistant query features (weather, navigation,
          stocks, general questions via DuckDuckGo/Wikipedia/Yahoo Finance).
 
@@ -88,6 +108,11 @@
         <!-- Reveals which contact accounts are read-only -->
         <intent>
             <action android:name="android.content.SyncAdapter" />
+        </intent>
+        <!-- Names the apps whose notifications a watch can show -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -194,6 +219,10 @@
             android:name=".feature.settingsbackup.SettingsBackupActivity"
             android:exported="false"
             android:label="@string/settings_backup_title" />
+        <activity
+            android:name=".feature.watchsync.WatchSyncActivity"
+            android:exported="false"
+            android:label="@string/watch_sync_title" />
         <activity
             android:name=".feature.stocks.StockSettingsActivity"
             android:exported="false"
@@ -595,6 +624,30 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <service
+            android:name=".feature.watchsync.WatchSyncService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <!-- Bound by Android 12 and later, only while a paired watch is near -->
+        <service
+            android:name=".feature.watchsync.WatchPresenceService"
+            android:exported="true"
+            android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE"
+            tools:targetApi="s">
+            <intent-filter>
+                <action android:name="android.companion.CompanionDeviceService" />
+            </intent-filter>
+        </service>
+        <!-- Enabled by WatchSyncManager only while WatchSyncService is needed -->
+        <receiver
+            android:name=".feature.watchsync.WatchRestartReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".feature.widget.WidgetService"
             android:permission="android.permission.BIND_REMOTEVIEWS" />

@@ -222,6 +222,23 @@ Contacts live in Android's shared contacts database, so the dialer and other app
 
 **Export contacts** writes a vCard 3.0 (`.vcf`) file, including photos, using the local document picker. The file is unencrypted. **Import contacts**, or opening a `.vcf` file, reads vCard 2.1, 3.0 and 4.0. A contact is skipped only if one with the same name already has every imported detail, so importing a file twice is safe. Contact groups, ringtones, and data private to other apps are not exported.
 
+## Watch sync
+
+Settings → Watch sync sends notifications, calendar events and contacts to a watch over Bluetooth. Everything is off
+until you switch it on, and each permission is asked for only then. Nothing is copied or polled on the phone: the data
+is read at the moment of a sync, and only what changed is sent.
+
+- **BolideOS:** start “Sync now” on the watch, then tap Pair a watch. From then on Android 12 and later wake
+  SilentPulse when the watch is near. Older versions need a small background service, with a silent notification.
+- **Garmin:** for the MicroCore app on the watch. Paste its key, and SilentPulse waits for the watch in that same
+  background service. Everything it sends is encrypted with the key.
+
+You can leave out apps or hide the text of notifications. Since Android 15 the system may hide one-time codes from
+apps such as SilentPulse, and then they do not reach the watch either.
+
+The code is in `feature/watchsync`: `source/` reads the phone, `bolide/` and `garmin/` are the two protocols with their
+Bluetooth parts.
+
 ## Settings export and restore
 
 Open **Settings → Settings backup** to export a versioned JSON file using the local document picker. This is separate from the existing SMS **Backup & restore**, which backs up messages rather than preferences.

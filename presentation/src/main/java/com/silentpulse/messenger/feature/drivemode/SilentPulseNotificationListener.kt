@@ -21,6 +21,8 @@ import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.model.Message
 import com.silentpulse.messenger.repository.MessageRepository
 import io.realm.Realm
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.silentpulse.messenger.feature.drivemode.SpeechDiagnostics as Timber
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -117,6 +119,11 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
         /** Live instance — set in onCreate, cleared in onDestroy. */
         @Volatile var sInstance: SilentPulseNotificationListener? = null
+
+        private val _connected = MutableStateFlow<SilentPulseNotificationListener?>(null)
+
+        /** The instance that may read notifications now, null until Android has connected it. */
+        val connected: StateFlow<SilentPulseNotificationListener?> = _connected
 
         /**
          * Find the active nav notification from [pkg] and fire its Stop action.
@@ -242,6 +249,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         listenerConnected = true
+        _connected.value = this
         // Invalidate any cached STT engine so the factory picks the right engine
         // (fixes stale Whisper cache after preference/code changes)
         stopReading()
@@ -251,6 +259,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         listenerConnected = false
+        _connected.value = null
         stopReading()
         Timber.w("Drive Mode listener: DISCONNECTED - requesting rebind")
         requestRebind(ComponentName(this, SilentPulseNotificationListener::class.java))
@@ -364,6 +373,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         super.onDestroy()
         sInstance = null
+        _connected.value = null
         prefs().unregisterOnSharedPreferenceChangeListener(settingsListener)
         microphone.removeListener(microphoneListener)
         mainHandler.removeCallbacksAndMessages(null)

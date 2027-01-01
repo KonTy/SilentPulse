@@ -61,6 +61,7 @@ import com.silentpulse.messenger.feature.blocking.BlockingDialog
 import com.silentpulse.messenger.feature.changelog.ChangelogDialog
 import com.silentpulse.messenger.feature.conversations.ConversationItemTouchCallback
 import com.silentpulse.messenger.feature.conversations.ConversationsAdapter
+import com.silentpulse.messenger.feature.watchsync.WatchSyncManager
 import com.silentpulse.messenger.manager.ChangelogManager
 import com.silentpulse.messenger.repository.SyncRepository
 import com.uber.autodispose.android.lifecycle.scope
@@ -107,6 +108,7 @@ class MainActivity : QkThemedActivity(), MainView {
     @Inject lateinit var searchAdapter: SearchAdapter
     @Inject lateinit var itemTouchCallback: ConversationItemTouchCallback
     @Inject lateinit var viewModelFactory: ViewModelProvider.Factory
+    @Inject lateinit var watchSync: WatchSyncManager
 
     override val onNewIntentIntent: Subject<Intent> = PublishSubject.create()
     override val activityResumedIntent: Subject<Boolean> = PublishSubject.create()
@@ -215,6 +217,8 @@ class MainActivity : QkThemedActivity(), MainView {
         if (Build.VERSION.SDK_INT <= 22) {
             toolbarSearch.setBackgroundTint(resolveThemeColor(R.attr.bubbleColor))
         }
+
+        watchSync.resume()
     }
 
     private fun showMenu(layout: MenuLayout) {

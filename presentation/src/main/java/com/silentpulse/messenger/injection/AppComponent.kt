@@ -44,6 +44,10 @@ import com.silentpulse.messenger.feature.settings.SettingsController
 import com.silentpulse.messenger.feature.settings.about.AboutController
 import com.silentpulse.messenger.feature.settings.swipe.SwipeActionsController
 import com.silentpulse.messenger.feature.themepicker.injection.ThemePickerComponent
+import com.silentpulse.messenger.feature.watchsync.WatchSyncManager
+import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
+import com.silentpulse.messenger.feature.watchsync.WatchSyncService
+import com.silentpulse.messenger.feature.watchsync.bolide.BolideSync
 import com.silentpulse.messenger.feature.widget.WidgetAdapter
 import com.silentpulse.messenger.injection.android.ActivityBuilderModule
 import com.silentpulse.messenger.injection.android.BroadcastReceiverBuilderModule
@@ -69,6 +73,9 @@ interface AppComponent {
     fun microphoneArbiter(): com.silentpulse.messenger.feature.drivemode.MicrophoneArbiter
     fun ttsEngineFactory(): com.silentpulse.messenger.feature.drivemode.TtsEngineFactory
     fun preferences(): Preferences
+    fun watchSyncPreferences(): WatchSyncPreferences
+    fun watchSyncManager(): WatchSyncManager
+    fun bolideSync(): BolideSync
 
     fun inject(application: QKApplication)
 
@@ -92,6 +99,7 @@ interface AppComponent {
      */
     fun inject(service: QkChooserTargetService)
     fun inject(listener: SilentPulseNotificationListener)
+    fun inject(service: WatchSyncService)
 
     fun inject(view: AvatarView)
     fun inject(view: DetailedChipView)

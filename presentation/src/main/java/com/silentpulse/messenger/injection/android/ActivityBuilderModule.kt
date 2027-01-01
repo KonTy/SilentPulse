@@ -51,6 +51,7 @@ import com.silentpulse.messenger.feature.stocks.StockSettingsActivity
 import com.silentpulse.messenger.feature.stocks.StockWidgetConfigureActivity
 import com.silentpulse.messenger.feature.stocks.StockAssetPickerActivity
 import com.silentpulse.messenger.feature.stocks.StockDetailActivity
+import com.silentpulse.messenger.feature.watchsync.WatchSyncActivity
 import com.silentpulse.messenger.feature.worldclock.WorldClockConfigureActivity
 import com.silentpulse.messenger.injection.scope.ActivityScope
 import dagger.Module
@@ -118,6 +119,10 @@ abstract class ActivityBuilderModule {
     @ActivityScope
     @ContributesAndroidInjector(modules = [])
     abstract fun bindSettingsBackupActivity(): SettingsBackupActivity
+
+    @ActivityScope
+    @ContributesAndroidInjector(modules = [])
+    abstract fun bindWatchSyncActivity(): WatchSyncActivity
 
     @ActivityScope
     @ContributesAndroidInjector(modules = [])
