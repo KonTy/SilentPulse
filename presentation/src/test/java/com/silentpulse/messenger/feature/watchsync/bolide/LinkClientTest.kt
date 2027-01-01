@@ -46,7 +46,7 @@ class LinkClientTest {
         watch.live = true
         val client = LinkClient(watch, data, answerMs = 200, now = { now }, zone = { TimeZone.getTimeZone("UTC") })
         var isLive = false
-        client.sync { isLive = true; assertEquals("before reading", 1, watch.received.size) }
+        client.sync(onLive = { isLive = true; assertEquals("before reading", 1, watch.received.size) })
         assertTrue(isLive)
         watch.received.clear()
         act(client)
@@ -67,7 +67,9 @@ class LinkClientTest {
     fun `a live update that fails is tried again with the next one`() = live { client ->
         data.contacts = emptyList()
         watch.refuses = "contacts"
-        assertEquals(setOf(DataKind.CONTACTS), client.update(setOf(DataKind.CONTACTS)).notSent)
+        assertEquals(setOf(DataKind.CONTACTS), client.update(setOf(DataKind.CONTACTS)).refused)
+        assertEquals("the watch must hear that this was all",
+            listOf("contacts", "sync_complete"), watch.received.map { it["type"] })
         assertEquals("another kind does not hide it",
             setOf(DataKind.CONTACTS), client.update(setOf(DataKind.CALENDAR)).notSent)
         watch.refuses = null
@@ -79,7 +81,7 @@ class LinkClientTest {
     fun `without live the watch is not asked for more`() = runBlocking {
         for (value in listOf(null, false, "true")) {
             watch.live = value
-            LinkClient(watch, data, answerMs = 200).sync { fail("$value") }
+            LinkClient(watch, data, answerMs = 200).sync(onLive = { fail("$value") })
         }
     }
 

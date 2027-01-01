@@ -31,12 +31,21 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
         awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    /** Calls [onChange] with the kind whose choices the user changed, until what it returns is closed. */
-    fun observeChoices(onChange: (DataKind) -> Unit): AutoCloseable {
+    /**
+     * Calls [onChange] with the kind whose choices the user changed, and whether less of it may be sent
+     * than before, until what it returns is closed.
+     */
+    fun observeChoices(onChange: (kind: DataKind, isTighter: Boolean) -> Unit): AutoCloseable {
+        var excluded = excludedApps
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                EXCLUDED_APPS, HIDE_TEXT -> onChange(DataKind.NOTIFICATIONS)
-                else -> DataKind.values().firstOrNull { sendKey(it) == key }?.let(onChange)
+                EXCLUDED_APPS -> {
+                    val before = excluded
+                    excluded = excludedApps
+                    onChange(DataKind.NOTIFICATIONS, !before.containsAll(excluded))
+                }
+                HIDE_TEXT -> onChange(DataKind.NOTIFICATIONS, hideText)
+                else -> DataKind.values().firstOrNull { sendKey(it) == key }?.let { onChange(it, !sends(it)) }
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)

@@ -15,8 +15,10 @@ internal interface LinkChannel {
     suspend fun receive(): ByteArray
 }
 
-/** [notSent] is what could not be read on the phone or was refused by the watch. */
-internal data class LinkReport(val watchName: String?, val sent: Set<DataKind>, val notSent: Set<DataKind>)
+/** [notSent] is what could not be read on the phone or was [refused] by the watch. */
+internal data class LinkReport(
+    val watchName: String?, val sent: Set<DataKind>, val notSent: Set<DataKind>, val refused: Set<DataKind> = emptySet()
+)
 
 /** The phone's side of one connection. Sends only what differs from what the watch holds. */
 internal class LinkClient(
@@ -34,10 +36,14 @@ internal class LinkClient(
 
     private val held = HashMap<String, String>()
     private val notSent = LinkedHashSet<DataKind>()
+    private val refused = LinkedHashSet<DataKind>()
     private var watchName: String? = null
 
-    /** Sends everything once. [onLive] is called before anything is read if the watch will take [update]s after it. */
-    suspend fun sync(onLive: () -> Unit = {}): LinkReport {
+    /**
+     * Sends everything once, [first] before the rest. [onLive] is called before anything is read if the
+     * watch will take [update]s after it.
+     */
+    suspend fun sync(first: DataKind? = null, onLive: () -> Unit = {}): LinkReport {
         channel.send(LinkMessages.hello(now(), zone().id))
         val hello = answer { it as? WatchMessage.Hello }
         if (hello.version != LinkMessages.VERSION) {
@@ -46,17 +52,20 @@ internal class LinkClient(
         held += hello.digests
         watchName = hello.name
         if (hello.live) onLive()
-        val sent = send(DataKind.values().toSet())
+        val sent = send(setOfNotNull(first) + DataKind.values())
         complete()
-        return LinkReport(watchName, sent, notSent.toSet())
+        return report(sent)
     }
 
     /** Sends those of [kinds] that changed. Without any, the watch hears nothing. */
     suspend fun update(kinds: Set<DataKind>): LinkReport {
         val sent = send(kinds)
-        if (sent.isNotEmpty()) complete()
-        return LinkReport(watchName, sent, notSent.toSet())
+        // Also after a refused set, as the watch stays busy until it hears that this is all
+        if (sent.isNotEmpty() || refused.any { it in kinds }) complete()
+        return report(sent)
     }
+
+    private fun report(sent: Set<DataKind>) = LinkReport(watchName, sent, notSent.toSet(), refused.toSet())
 
     /** Returns only once the connection is gone, by throwing. What the watch says in between is of no interest. */
     suspend fun idle(): Nothing {
@@ -67,12 +76,20 @@ internal class LinkClient(
         val sent = LinkedHashSet<DataKind>()
         for (kind in kinds) {
             val set = read(kind)
-            val isSame = set != null && set.digest == held[kind.wireName]
-            if (set != null && !isSame && send(set)) {
-                held[kind.wireName] = set.digest
-                sent += kind
+            refused -= kind
+            notSent -= kind
+            when {
+                set == null -> notSent += kind
+                set.digest == held[kind.wireName] -> Unit
+                send(set) -> {
+                    held[kind.wireName] = set.digest
+                    sent += kind
+                }
+                else -> {
+                    refused += kind
+                    notSent += kind
+                }
             }
-            if (isSame || kind in sent) notSent -= kind else notSent += kind
         }
         return sent
     }

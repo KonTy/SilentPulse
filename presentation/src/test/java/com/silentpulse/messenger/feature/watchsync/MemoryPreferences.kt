@@ -29,7 +29,7 @@ internal class MemoryPreferences : SharedPreferences {
             }
         }
         override fun putString(key: String, value: String?) = put(key, value)
-        override fun putStringSet(key: String, value: MutableSet<String>?) = put(key, value?.toSet())
+        override fun putStringSet(key: String, value: MutableSet<String>?) = put(key, value?.toMutableSet())
         override fun putInt(key: String, value: Int) = put(key, value)
         override fun putLong(key: String, value: Long) = put(key, value)
         override fun putFloat(key: String, value: Float) = put(key, value)

@@ -183,6 +183,28 @@ class GarminHostTest {
         failedSend(GarminHost.Limits(sendMs = 300)) { watch -> watch.fetch(0) }
 
     @Test
+    fun `choosing to send less ends a transfer, which then brings what may be sent`() {
+        val radios = CopyOnWriteArrayList<FakeRadio>()
+        val server = GarminServer(preferences, data, { true }, { radio.also { radios += it } })
+        server.open()
+        eventually("waiting") { server.state.value == GarminServer.State.WAITING }
+        val watch = Watch("a")
+        watch.hello()
+        watch.subscribe()
+        watch.readReply()
+        watch.fetch(0)
+        preferences.setSends(DataKind.CALENDAR, true)
+        assertNotNull(watch.readReply())
+        data.events = emptyList()
+        preferences.setSends(DataKind.CALENDAR, false)
+        assertEquals("a", radio.disconnected.poll(5, TimeUnit.SECONDS))
+        assertNull(watch.write(watch.fetchFrame(18)))
+        watch.sync()
+        assertArrayEquals(byteArrayOf(0), watch.held.getValue(17))
+        server.close()
+    }
+
+    @Test
     fun `a receipt under a former key does not count for the next watch`() {
         host()
         val former = Watch("a")

@@ -66,16 +66,20 @@ class GarminServer internal constructor(
 
     private suspend fun host(pairing: WatchSyncPreferences.GarminPairing) {
         var ended = State.OFF
+        var choices: AutoCloseable? = null
         try {
-            GarminHost(
+            val host = GarminHost(
                 pairing.key, newRadio(), pairing,
                 readItems = { GarminItems.read(data, System.currentTimeMillis(), TimeZone.getDefault()) },
                 onWaiting = { _state.value = State.WAITING },
                 onSynced = { notSent -> pairing.synced(System.currentTimeMillis(), notSent) }
-            ).run()
+            )
+            choices = preferences.observeChoices { _, isTighter -> if (isTighter) host.dropAll() }
+            host.run()
             currentCoroutineContext().ensureActive()
             ended = State.UNAVAILABLE
         } finally {
+            choices?.close()
             _state.value = ended
         }
     }

@@ -78,6 +78,9 @@ internal class GarminHost(
         }
     }
 
+    /** What was read before may no longer be sent. The watches come back and get what may be. */
+    fun dropAll() = post { connections.values.filterNot { it.dropped }.forEach(::drop) }
+
     override fun onServiceAdded(ok: Boolean) = post {
         if (!ok) throw RadioFailed("service not added")
         radio.advertise()

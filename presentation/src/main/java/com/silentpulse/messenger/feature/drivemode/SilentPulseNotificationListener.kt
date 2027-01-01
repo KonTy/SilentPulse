@@ -17,6 +17,7 @@ import com.silentpulse.messenger.feature.drivemode.SpeechLog as Log
 import androidx.core.content.ContextCompat
 import com.silentpulse.messenger.BuildConfig
 import com.silentpulse.messenger.feature.assistant.ConfirmSendWorkflow
+import com.silentpulse.messenger.feature.watchsync.source.NotificationEvent
 import com.silentpulse.messenger.injection.appComponent
 import com.silentpulse.messenger.model.Message
 import com.silentpulse.messenger.repository.MessageRepository
@@ -126,8 +127,12 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         /** The instance that may read notifications now, null until Android has connected it. */
         val connected: StateFlow<SilentPulseNotificationListener?> = _connected
 
-        /** Called with each posted notification, and with null when one is gone or all may have changed. */
-        val observers: MutableSet<(StatusBarNotification?) -> Unit> = CopyOnWriteArraySet()
+        /** Told of every change while a watch is connected; otherwise empty. */
+        val observers: MutableSet<(NotificationEvent) -> Unit> = CopyOnWriteArraySet()
+
+        private inline fun tellObservers(event: () -> NotificationEvent) {
+            if (observers.isNotEmpty()) event().let { told -> observers.forEach { it(told) } }
+        }
 
         /**
          * Find the active nav notification from [pkg] and fire its Stop action.
@@ -254,7 +259,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         listenerConnected = true
         _connected.value = this
-        observers.forEach { it(null) }
+        tellObservers { NotificationEvent.Refreshed }
         // Invalidate any cached STT engine so the factory picks the right engine
         // (fixes stale Whisper cache after preference/code changes)
         stopReading()
@@ -274,7 +279,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         Timber.d("Drive Mode: notification posted")
         if (sbn == null) return
-        observers.forEach { it(sbn) }
+        tellObservers { NotificationEvent.posted(sbn) }
 
         storedNotifications[sbn.key] = sbn
         if (storedNotifications.size > 50) {
@@ -372,7 +377,7 @@ class SilentPulseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
-        observers.forEach { it(null) }
+        if (sbn != null) tellObservers { NotificationEvent.Removed(sbn.key, sbn.packageName) }
         sbn?.key?.let { clearStoredNotification(it) }
         if (waitingMessage?.sbn?.key == sbn?.key) waitingMessage = null
     }

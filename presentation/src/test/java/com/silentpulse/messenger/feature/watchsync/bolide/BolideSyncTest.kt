@@ -8,9 +8,14 @@ import com.silentpulse.messenger.feature.watchsync.releaseEach
 import com.silentpulse.messenger.feature.watchsync.source.CalendarEvent
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneChanges
+import com.silentpulse.messenger.feature.watchsync.source.PhoneChanges.Pace
+import com.silentpulse.messenger.feature.watchsync.source.PhoneContact
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Collections
@@ -26,6 +31,8 @@ class BolideSyncTest {
     private val preferences = WatchSyncPreferences(MemoryPreferences())
     private val links = ArrayDeque<Link>()
     private val awake = AtomicInteger()
+    private val pauses = CopyOnWriteArrayList<Long>()
+    private val longPause = Channel<Unit>()
     private val radio = object : BolideRadio {
         override val isPaired = true
         override fun link(): BolideLink = links.removeFirst()
@@ -33,6 +40,12 @@ class BolideSyncTest {
             awake.incrementAndGet()
             val open = AtomicBoolean(true)
             return AutoCloseable { if (open.getAndSet(false)) awake.decrementAndGet() }
+        }
+
+        /** Short ones pass at once, long ones when the test says so. */
+        override suspend fun pause(ms: Long) {
+            pauses += ms
+            if (ms >= 30 * 60_000) longPause.receive()
         }
     }
     private val data = FakePhoneData()
@@ -44,8 +57,10 @@ class BolideSyncTest {
         }
     }
     private val time = AtomicLong(1_000_000)
-    private val quick = PendingChanges.Delays(PendingChanges.Delay(30, 120), PendingChanges.Delay(60, 240))
-    private val sync = BolideSync(preferences, data, radio, changes, quick, retryMs = 5) { time.get() }
+    private val quick = PendingChanges.Delays(
+        PendingChanges.Delay(30, 120), PendingChanges.Delay(60, 240), PendingChanges.Delay(60, 240), retryMs = 40
+    )
+    private val sync = BolideSync(preferences, data, radio, changes, quick) { time.get() }
 
     private fun eventually(what: String, check: () -> Boolean) {
         val end = System.nanoTime() + 5_000_000_000
@@ -147,9 +162,9 @@ class BolideSyncTest {
         goLive(link)
         assertTrue(preferences.bolideLive)
         data.events = events("Lunch")
-        repeat(20) { listeners.single().onChange(DataKind.CALENDAR, false) }
+        repeat(20) { listeners.single().onChange(DataKind.CALENDAR, Pace.LATER) }
         eventually("sent") { link.sent == listOf("calendar", "sync_complete") && awake.get() == 0 }
-        listeners.single().onChange(DataKind.NOTIFICATIONS, false)
+        listeners.single().onChange(DataKind.NOTIFICATIONS, Pace.SOON)
         eventually("looked") { awake.get() > 0 }
         eventually("nothing new") { awake.get() == 0 }
         assertEquals(2, link.sent.size)
@@ -167,7 +182,7 @@ class BolideSyncTest {
     fun `a live watch that leaves is waited for, and may return to its schedule`() {
         val link = Link("one", live = true)
         goLive(link)
-        time.addAndGet(60_000)
+        time.addAndGet(300_000)
         val gate = CompletableDeferred<Unit>()
         links += Link("two", gate = gate)
         link.lose()
@@ -185,37 +200,154 @@ class BolideSyncTest {
     fun `a watch seen right after a live connection is connected at once`() {
         val link = Link("one", live = true)
         goLive(link)
+        time.addAndGet(300_000)
+        links += Link("away", connects = false)
         link.lose()
-        eventually("waiting") { sync.state.value == BolideSync.State.WAITING }
+        eventually("waiting") { "away connect" in log }
         goLive(Link("two", live = true), BolideSync.Trigger.APPEARED)
         assertTrue("two connect" in log)
     }
 
     @Test
-    fun `a live watch whose sync restarts is tried again, but not for ever`() {
+    fun `a live watch whose sync restarts is tried again, then rarely, without giving up`() {
         val link = Link("one", live = true)
         goLive(link)
-        repeat(4) { links += Link("gone", hasService = false) }
-        links += Link("back", live = true)
+        repeat(7) { links += Link("gone", hasService = false) }
         link.lose()
-        eventually("back") { "back connect" in log && sync.state.value == BolideSync.State.LIVE }
+        eventually("slow") { pauses.size == 7 && links.size == 1 }
+        assertEquals(listOf(3_000L, 6_000, 12_000, 24_000, 48_000, 96_000, 1_800_000), pauses)
         assertNull(preferences.bolideProblem)
+        longPause.trySend(Unit)
+        eventually("slower") { pauses.size == 8 }
+        assertEquals(3_600_000L, pauses.last())
+        assertEquals(SyncProblem.NO_SYNC_SERVICE, preferences.bolideProblem)
+        assertEquals(0, awake.get())
+        links += Link("back", live = true)
+        longPause.trySend(Unit)
+        eventually("back") { sync.state.value == BolideSync.State.LIVE }
+        assertNull(preferences.bolideProblem)
+    }
 
-        val last = Link("last", live = true)
-        sync.stop()
-        eventually("idle") { sync.state.value == BolideSync.State.IDLE }
-        goLive(last)
-        repeat(40) { links += Link("gone", hasService = false) }
-        last.lose()
-        eventually("given up") { preferences.bolideProblem == SyncProblem.NO_SYNC_SERVICE }
-        assertEquals(40 - 6 * 3, links.size)
+    @Test
+    fun `a watch that goes live and leaves again and again is left alone, also when it appears`() {
+        val first = Link("one", live = true)
+        goLive(first)
+        repeat(6) { links += Link("brief", live = true, leavesAfterSync = true) }
+        first.lose()
+        eventually("slow") { pauses.size == 7 && links.isEmpty() }
+        assertEquals(1_800_000L, pauses.last())
+        repeat(5) { sync.start(BolideSync.Trigger.APPEARED) }
+        Thread.sleep(50)
+        assertEquals(7, pauses.size)
+
+        time.addAndGet(600_000) // It was really away.
+        links += Link("again", live = true, leavesAfterSync = true)
+        sync.start(BolideSync.Trigger.APPEARED)
+        eventually("no fresh budget") { pauses.size == 8 }
+        assertEquals(3_600_000L, pauses.last())
+
+        goLive(Link("asked for", live = true))
+    }
+
+    @Test
+    fun `an app that Android started again goes on with a live watch only`() {
+        sync.resumeLive()
+        preferences.bolideEnabled = true
+        sync.resumeLive()
+        assertEquals(BolideSync.State.IDLE, sync.state.value)
+        preferences.bolidePairing.synced(5, emptySet(), live = true)
+        links += Link("one", live = true)
+        sync.resumeLive()
+        eventually("live") { sync.state.value == BolideSync.State.LIVE }
+        assertEquals(listOf("one connect"), log.toList())
+    }
+
+    @Test
+    fun `what the watch refused is offered again`() {
+        val link = Link("one", live = true)
+        goLive(link)
+        data.contacts = listOf(PhoneContact("Ann", listOf("1")))
+        link.refuses = "contacts"
+        listeners.single().onChange(DataKind.CONTACTS, Pace.LATER)
+        eventually("refused") { DataKind.CONTACTS in preferences.bolideNotSent }
+        link.refuses = null
+        eventually("taken") { preferences.bolideNotSent.isEmpty() }
+        assertEquals("sync_complete", link.sent.last())
+    }
+
+    private fun tightening(isLive: Boolean, tighten: () -> Unit) {
+        preferences.setSends(DataKind.CONTACTS, true)
+        data.contacts = List(2_000) { PhoneContact("Contact number $it", listOf("+49 170 $it")) }
+        val stuck = Link("one", live = isLive)
+        val next = Link("two", live = isLive)
+        if (isLive) {
+            data.contacts = emptyList()
+            goLive(stuck)
+            data.contacts = List(2_000) { PhoneContact("Contact number $it", listOf("+49 170 $it")) }
+            stuck.stopsAfterPages = 1
+            links += next
+            listeners.single().onChange(DataKind.CONTACTS, Pace.LATER)
+        } else {
+            stuck.stopsAfterPages = 1
+            links += stuck
+            links += next
+            sync.start(BolideSync.Trigger.USER)
+        }
+        eventually("half sent") { stuck.sent.count { it == "contacts" } == 2 }
+        data.contacts = emptyList()
+        tighten()
+        eventually("closed") { "one close" in log }
+        assertEquals("nothing more on the old link", "contacts", stuck.sent.last())
+        eventually("again") { "sync_complete" in next.sent }
+        assertEquals(listOf("hello", "contacts"), next.sent.take(2))
+        assertEquals(1, next.sent.count { it == "contacts" })
+        assertNull(preferences.bolideProblem)
+    }
+
+    @Test
+    fun `switching a category off breaks off a live transfer at once`() =
+        tightening(isLive = true) { preferences.setSends(DataKind.CONTACTS, false) }
+
+    @Test
+    fun `switching a category off breaks off a scheduled transfer at once`() =
+        tightening(isLive = false) { preferences.setSends(DataKind.CONTACTS, false) }
+
+    @Test
+    fun `choosing to send more breaks nothing off`() {
+        val gate = CompletableDeferred<Unit>()
+        links += Link("one", beforeEnd = gate)
+        sync.start(BolideSync.Trigger.USER)
+        eventually("sending") { links.isEmpty() && sync.state.value == BolideSync.State.SYNCING }
+        preferences.setSends(DataKind.CALENDAR, true)
+        gate.complete(Unit)
+        eventually("synced") { preferences.bolideLastSync > 0 && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(listOf("one connect", "one close"), log.toList())
+    }
+
+    @Test
+    fun `hiding text while it is read keeps it on the phone`() = runBlocking {
+        val guard = PrivacyGuard()
+        val reading = CompletableDeferred<Unit>()
+        var sent = false
+        val transfer = async {
+            try {
+                guard.run { reading.complete(Unit); delay(5_000); sent = true }
+                null
+            } catch (e: PrivacyTightened) {
+                e.kind
+            }
+        }
+        reading.await()
+        guard.tighten(DataKind.NOTIFICATIONS)
+        assertEquals(DataKind.NOTIFICATIONS, transfer.await())
+        assertFalse(sent)
     }
 
     @Test
     fun `a new time connects again`() {
         val link = Link("one", live = true)
         goLive(link)
-        time.addAndGet(60_000)
+        time.addAndGet(300_000)
         links += Link("two", live = true)
         listeners.single().onReconnectNeeded()
         eventually("again") { "two connect patiently" in log && sync.state.value == BolideSync.State.LIVE }
@@ -230,7 +362,7 @@ class BolideSyncTest {
         sync.start(BolideSync.Trigger.USER)
         eventually("reading") { "contacts" in link.sent }
         data.events = events("Late")
-        listeners.single().onChange(DataKind.CALENDAR, true)
+        listeners.single().onChange(DataKind.CALENDAR, Pace.AT_ONCE)
         gate.complete(Unit)
         eventually("sent") { link.sent.count { it == "calendar" } == 2 }
     }
@@ -239,11 +371,15 @@ class BolideSyncTest {
         private val name: String, private val connects: Boolean = true,
         private val gate: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         private val acceptsEnd: Boolean = true, private val live: Boolean = false, private val hasService: Boolean = true,
+        private val leavesAfterSync: Boolean = false,
         private val beforeEnd: CompletableDeferred<Unit> = CompletableDeferred(Unit),
         private val onClose: () -> Unit = {}
     ) : BolideLink {
         private val answers = Channel<String>(Channel.UNLIMITED)
         val sent: MutableList<String> = CopyOnWriteArrayList()
+
+        @Volatile var refuses: String? = null
+        @Volatile var stopsAfterPages = Int.MAX_VALUE
 
         fun lose() = answers.close(SyncException(SyncProblem.INTERRUPTED, "gone"))
 
@@ -265,8 +401,10 @@ class BolideSyncTest {
             val type = field("type")
             sent += type.orEmpty()
             if (type == "sync_complete") beforeEnd.await()
+            if (type == "contacts" && stopsAfterPages-- == 0) awaitCancellation()
             answers.send(if (type == "hello") """{"type":"hello_ack","v":1,"digests":{},"live":$live}"""
-            else """{"type":"ack","of":"$type","digest":"${field("digest")}","ok":${type != "sync_complete" || acceptsEnd}}""")
+            else """{"type":"ack","of":"$type","digest":"${field("digest")}","ok":${(type != "sync_complete" || acceptsEnd) && type != refuses}}""")
+            if (type == "sync_complete" && leavesAfterSync) lose()
         }
 
         override suspend fun receive() = answers.receive().toByteArray()

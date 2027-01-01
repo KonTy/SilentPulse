@@ -52,15 +52,12 @@ class NotificationSource @Inject constructor(private val context: Context) {
 
     private fun StatusBarNotification.describe(ranking: RankingMap?): ActiveNotification? {
         val notification = notification ?: return null
-        val extras = notification.extras
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
-            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.filterNotNull()?.joinToString("\n")
+        val (title, text) = visibleText()
         return ActiveNotification(
             key = key,
             packageName = packageName,
-            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim(),
-            text = text?.toString().orEmpty().trim(),
+            title = title,
+            text = text,
             timeMs = postTime,
             group = groupKey.orEmpty(),
             flags = notification.flags,
@@ -84,6 +81,16 @@ class NotificationSource @Inject constructor(private val context: Context) {
     } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
         app
     }
+}
+
+/** Title and text. */
+internal fun StatusBarNotification.visibleText(): Pair<String, String> {
+    val extras = notification?.extras ?: return "" to ""
+    val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.takeIf { it.isNotBlank() }
+        ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.filterNotNull()?.joinToString("\n")
+    return extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim() to
+        text?.toString().orEmpty().trim()
 }
 
 internal data class ActiveNotification(

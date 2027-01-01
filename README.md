@@ -229,7 +229,7 @@ until you switch it on, and each permission is asked for only then. Nothing is c
 is read at the moment of a sync, and only what changed is sent. If calendar or contacts take too long for a Garmin
 watch, the finished read stays in memory for about an hour, for its next sync.
 
-- **BolideOS:** start “Sync now” on the watch, then tap Pair a watch. From then on Android 12 and later wake
+- **BolideOS:** open “Pair a phone” on the watch, then tap Set up watch and follow the steps there. Android 12 and later wake
   SilentPulse when the watch is near. Older versions need a small background service, with a silent notification.
   How often it syncs is chosen on the watch. With Instant the two stay connected, and SilentPulse sends each change as
   Android reports it. Only then does it listen for changes.

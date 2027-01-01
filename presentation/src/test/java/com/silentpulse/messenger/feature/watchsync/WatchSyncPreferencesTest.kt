@@ -21,18 +21,23 @@ class WatchSyncPreferencesTest {
 
     @Test
     fun `only the user's choices are told, until closed`() {
-        val told = ArrayList<DataKind>()
-        val observing = preferences.observeChoices { told += it }
+        val told = ArrayList<Pair<DataKind, Boolean>>()
+        val observing = preferences.observeChoices { kind, isTighter -> told += kind to isTighter }
         preferences.setSends(DataKind.CALENDAR, true)
         preferences.setSends(DataKind.CALENDAR, true)
         preferences.excludedApps = setOf("bank")
+        preferences.excludedApps = setOf("bank", "chat")
+        preferences.excludedApps = setOf("chat")
         preferences.hideText = true
+        preferences.setSends(DataKind.CALENDAR, false)
         preferences.bolidePairing.synced(5, emptySet(), live = true)
-        assertEquals(listOf(DataKind.CALENDAR, DataKind.NOTIFICATIONS, DataKind.NOTIFICATIONS), told)
+        val shown = DataKind.NOTIFICATIONS
+        assertEquals(listOf(DataKind.CALENDAR to false, shown to true, shown to true, shown to false, shown to true,
+            DataKind.CALENDAR to true), told)
         assertTrue(preferences.bolideLive)
         observing.close()
         preferences.hideText = false
-        assertEquals(3, told.size)
+        assertEquals(6, told.size)
         assertTrue(memory.listeners.isEmpty())
     }
 

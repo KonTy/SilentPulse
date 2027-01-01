@@ -23,6 +23,7 @@ class WatchSyncManager @Inject constructor(
     /** After Android or the user stopped the app. */
     fun resume() {
         if (preferences.bolideEnabled || preferences.garminEnabled) apply()
+        bolideSync.resumeLive()
     }
 
     /** After every change of a setting. */

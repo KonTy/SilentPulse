@@ -10,6 +10,11 @@ import com.silentpulse.messenger.injection.appComponent
 @RequiresApi(Build.VERSION_CODES.S)
 class WatchPresenceService : CompanionDeviceService() {
 
+    override fun onCreate() {
+        super.onCreate()
+        appComponent.bolideSync().resumeLive()
+    }
+
     @Deprecated("Later versions still call it through their replacements")
     override fun onDeviceAppeared(address: String) {
         val preferences = appComponent.watchSyncPreferences()

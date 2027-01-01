@@ -1,6 +1,5 @@
 package com.silentpulse.messenger.feature.watchsync.source
 
-import android.app.Notification
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,9 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import android.service.notification.StatusBarNotification
 import com.silentpulse.messenger.feature.drivemode.SilentPulseNotificationListener
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import com.silentpulse.messenger.feature.watchsync.releaseEach
@@ -19,10 +18,18 @@ import javax.inject.Inject
 /** Tells when something changed that a connected watch may show. */
 interface PhoneChanges {
 
+    enum class Pace {
+        /** The user chose it. */
+        AT_ONCE,
+        /** Someone may be waiting for it. */
+        SOON,
+        /** No reason to wake the phone. */
+        LATER
+    }
+
     /** Called on any thread. */
     interface Listener {
-        /** [urgent] when the user chose it, so it should not wait for more changes. */
-        fun onChange(kind: DataKind, urgent: Boolean)
+        fun onChange(kind: DataKind, pace: Pace)
         /** Only a new connection tells the watch the time, or works after Bluetooth was off. */
         fun onReconnectNeeded()
     }
@@ -42,23 +49,20 @@ class AndroidPhoneChanges @Inject constructor(
 
     private inner class Observation(private val listener: PhoneChanges.Listener) : AutoCloseable {
         private val providers = HashMap<DataKind, ContentObserver>()
-        private val filter = NotificationFilter()
+        private val filter = NotificationFilter(SystemClock::elapsedRealtime)
         private var closed = false
 
-        private val notifications: (StatusBarNotification?) -> Unit = { changed ->
-            if (changed == null) filter.clear()
-            val matters = changed == null || filter.matters(
-                changed.key,
-                isSendable = (changed.notification?.flags ?: 0) and NotificationSelection.NEVER == 0 &&
-                    changed.packageName !in preferences.excludedApps
-            )
-            if (matters && preferences.sends(DataKind.NOTIFICATIONS)) listener.onChange(DataKind.NOTIFICATIONS, false)
+        private val notifications: (NotificationEvent) -> Unit = { event ->
+            val pace = filter.pace(event) { it.isSendable && it.packageName !in preferences.excludedApps }
+            if (pace != null && preferences.sends(DataKind.NOTIFICATIONS)) {
+                listener.onChange(DataKind.NOTIFICATIONS, pace)
+            }
         }
 
         private val system = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
-                    Intent.ACTION_DATE_CHANGED -> listener.onChange(DataKind.CALENDAR, false)
+                    Intent.ACTION_DATE_CHANGED -> listener.onChange(DataKind.CALENDAR, PhoneChanges.Pace.LATER)
                     BluetoothAdapter.ACTION_STATE_CHANGED -> {
                         val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                         if (state != BluetoothAdapter.STATE_ON) listener.onReconnectNeeded()
@@ -68,9 +72,9 @@ class AndroidPhoneChanges @Inject constructor(
             }
         }
 
-        private val choices = preferences.observeChoices { kind ->
+        private val choices = preferences.observeChoices { kind, _ ->
             follow(kind)
-            listener.onChange(kind, true)
+            listener.onChange(kind, PhoneChanges.Pace.AT_ONCE)
         }
 
         init {
@@ -105,7 +109,7 @@ class AndroidPhoneChanges @Inject constructor(
         }
 
         private fun observer(kind: DataKind) = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) = listener.onChange(kind, false)
+            override fun onChange(selfChange: Boolean, uri: Uri?) = listener.onChange(kind, PhoneChanges.Pace.LATER)
         }
 
         @Synchronized
@@ -119,23 +123,4 @@ class AndroidPhoneChanges @Inject constructor(
             )
         }
     }
-}
-
-/**
- * Leaves out the many updates of notifications no watch shows, such as the progress of a download.
- * The first is let through, because the watch may still show what the notification was before.
- */
-internal class NotificationFilter {
-    private val quiet = HashSet<String>()
-
-    @Synchronized
-    fun matters(key: String, isSendable: Boolean): Boolean {
-        if (!isSendable) return quiet.add(key)
-        quiet -= key
-        return true
-    }
-
-    /** Now and then, so that it does not remember notifications long gone. */
-    @Synchronized
-    fun clear() = quiet.clear()
 }
