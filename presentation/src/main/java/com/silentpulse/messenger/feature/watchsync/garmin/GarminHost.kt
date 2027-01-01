@@ -21,7 +21,7 @@ internal class GarminHost(
     private val key: ByteArray,
     private val radio: GarminRadio,
     private val delivered: DeliveredItems,
-    private val privacy: PrivacyGate,
+    private val privacy: PrivacyGate.Access,
     private val limits: Limits = Limits(),
     private val readItems: suspend () -> GarminItems.Snapshot,
     private val onWaiting: () -> Unit,

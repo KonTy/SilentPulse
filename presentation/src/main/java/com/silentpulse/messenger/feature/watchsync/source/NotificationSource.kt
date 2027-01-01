@@ -26,7 +26,7 @@ class NotificationSource @Inject constructor(private val context: Context) {
     val allowed: Boolean
         get() = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
 
-    suspend fun read(excludedApps: Set<String>, hideText: Boolean): List<PhoneNotification>? {
+    suspend fun read(excludedApps: Set<String>, hideText: Boolean, times: PostTimes): List<PhoneNotification>? {
         if (!allowed) return null
         val listener = withTimeoutOrNull(LISTENER_WAIT_MS) {
             SilentPulseNotificationListener.connected.filterNotNull().first()
@@ -38,7 +38,7 @@ class NotificationSource @Inject constructor(private val context: Context) {
         }
         val labels = HashMap<String, String>()
         return NotificationSelection.select(
-            active.mapNotNull { it.describe(ranking) }, excludedApps, hideText
+            times.steady(active.mapNotNull { it.describe(ranking) }), excludedApps, hideText
         ) { app -> labels.getOrPut(app) { label(app) } }
     }
 
@@ -104,6 +104,21 @@ internal data class ActiveNotification(
     val silent: Boolean = false
 )
 
+/** Remembers since when each notification says what it says. One posted again unchanged is no newer. */
+class PostTimes {
+    private var known = emptyMap<String, ActiveNotification>()
+
+    @Synchronized
+    internal fun steady(active: List<ActiveNotification>): List<ActiveNotification> {
+        val steady = active.map { new ->
+            val before = known[new.key]?.takeIf { it.title == new.title && it.text == new.text }
+            if (before == null) new else new.copy(timeMs = before.timeMs)
+        }
+        known = steady.associateBy(ActiveNotification::key)
+        return steady
+    }
+}
+
 /** Decides which notifications a watch should show. */
 internal object NotificationSelection {
     const val MAX = 50
@@ -134,8 +149,7 @@ internal object NotificationSelection {
                     title = it.title.limit(MAX_TITLE),
                     text = if (hideText) "" else it.text.limit(MAX_TEXT),
                     timeMs = it.timeMs,
-                    silent = it.silent,
-                    content = 31 * it.title.hashCode() + it.text.hashCode()
+                    silent = it.silent
                 )
             }
             .toList()

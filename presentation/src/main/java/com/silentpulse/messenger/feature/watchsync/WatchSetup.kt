@@ -20,21 +20,32 @@ internal class WatchSetup(
         /** Android shows its list, whose result alone ends the search. */
         CHOOSING,
         /** Before the next search. */
-        PAUSED
+        PAUSED,
+        /** The watch has synced, and Android is to tell from now on when it is near. */
+        LINKING,
+        /** Android asks the user about that. */
+        CONFIRMING
     }
 
-    enum class Problem { NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_PAIRED_IN_ANDROID }
+    enum class Problem { NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_PAIRED_IN_ANDROID, NO_SERVICE }
 
     data class State(
         val action: Action = Action.FIND_WATCH,
         val phase: Phase = Phase.IDLE,
         val deadline: Long = 0,
+        /** Number of the last search. Answers to an earlier one come too late. */
+        val search: Int = 0,
+        /** The watch is not among the paired devices, so only a search can find it. */
+        val isNotListed: Boolean = false,
         val problem: Problem? = null,
         /** From choosing a watch until it has synced once. */
         val isFinishing: Boolean = false,
         val wasPaired: Boolean = false
     ) : Serializable {
         val isSearching get() = phase == Phase.SEARCHING || phase == Phase.CHOOSING || phase == Phase.PAUSED
+        val isLinking get() = phase == Phase.LINKING || phase == Phase.CONFIRMING
+        /** Android has something open whose result is still to come. */
+        val isListOpen get() = phase == Phase.CHOOSING || phase == Phase.CONFIRMING
     }
 
     interface Screen {
@@ -45,6 +56,10 @@ internal class WatchSetup(
         /** Answers with [onList] or [onSearchFailed], naming the same [search]. */
         fun search(search: Int)
         fun sync()
+        /** Answers with [onList] or [onLinked], naming the same [search]. */
+        fun link(search: Int)
+        /** All is done. Not [isLinked] when Android would not tell when the watch is near. */
+        fun connected(wasPaired: Boolean, isLinked: Boolean)
         /** Calls [retry] after [ms] unless this is called again first. Null only cancels. */
         fun retryAfter(ms: Long?)
         fun show()
@@ -58,16 +73,21 @@ internal class WatchSetup(
     }
 
     /** Nobody answers a search of the screen before this one. */
-    var state = (saved ?: State()).let { if (it.phase == Phase.SEARCHING) it.copy(phase = Phase.PAUSED) else it }
+    var state = (saved ?: State()).let {
+        when (it.phase) {
+            Phase.SEARCHING -> it.copy(phase = Phase.PAUSED)
+            Phase.LINKING -> it.copy(phase = Phase.IDLE) // onSynced comes again.
+            else -> it
+        }
+    }
         private set(value) {
             field = value
             screen.show()
         }
-    private var search = 0
 
     fun begin(action: Action) {
-        if (state.isSearching) return
-        state = state.copy(action = action, problem = null, deadline = elapsed() + SEARCH_MS)
+        if (state.isSearching || state.isLinking) return
+        state = state.copy(action = action, problem = null, isNotListed = false, deadline = elapsed() + SEARCH_MS)
         proceed()
     }
 
@@ -87,29 +107,48 @@ internal class WatchSetup(
             !screen.isAllowed -> enter(Phase.ALLOWING).also { screen.askPermission() }
             !screen.isOn -> enter(Phase.SWITCHING_ON).also { screen.askBluetooth() }
             state.action == Action.SYNC -> enter(Phase.IDLE).also { screen.sync() }
-            else -> enter(Phase.SEARCHING).also { screen.search(++search) }
+            else -> {
+                state = state.copy(phase = Phase.SEARCHING, search = state.search + 1)
+                screen.retryAfter(state.deadline - elapsed())
+                screen.search(state.search)
+            }
         }
     }
 
     /** False when the list belongs to a search that is over. */
     fun onList(search: Int): Boolean {
-        if (state.phase != Phase.SEARCHING || search != this.search) return false
-        enter(Phase.CHOOSING)
+        if (search != state.search) return false
+        when (state.phase) {
+            Phase.SEARCHING -> enter(Phase.CHOOSING)
+            Phase.LINKING -> enter(Phase.CONFIRMING)
+            else -> return false
+        }
         return true
     }
 
     fun onSearchFailed(search: Int, byUser: Boolean) {
-        if (state.phase == Phase.SEARCHING && search == this.search) searchAgain(byUser)
+        if (state.phase == Phase.SEARCHING && search == state.search) searchAgain(byUser)
     }
 
     /** The list closed without a watch. */
-    fun onNothingChosen(byUser: Boolean) {
-        if (state.phase == Phase.CHOOSING) searchAgain(byUser)
+    fun onNothingChosen(search: Int, byUser: Boolean) {
+        if (state.phase == Phase.CHOOSING && search == state.search) searchAgain(byUser)
     }
 
-    fun onChosen(wasPaired: Boolean) {
+    fun onNotListed(search: Int) {
+        if (state.phase != Phase.SEARCHING || search != state.search) return
+        state = state.copy(isNotListed = true)
+        screen.search(search)
+    }
+
+    /** False, without calling [use], when the choice comes too late. */
+    fun onChosen(search: Int, wasPaired: Boolean, use: () -> Unit = {}): Boolean {
+        val isOpen = state.phase == Phase.SEARCHING || state.phase == Phase.CHOOSING
+        if (!isOpen || search != state.search || elapsed() >= state.deadline) return false
         screen.retryAfter(null)
-        state = State(isFinishing = true, wasPaired = wasPaired)
+        use() // First, as the results of the former watch must not pass for those of this one.
+        state = State(search = search, isFinishing = true, wasPaired = wasPaired)
+        return true
     }
 
     fun onNotPairedInAndroid() = fail(Problem.NOT_PAIRED_IN_ANDROID)
@@ -120,25 +159,43 @@ internal class WatchSetup(
         screen.retryAfter(PAUSE_MS)
     }
 
-    /** After the pause, or when the screen is shown again. */
-    fun retry() {
-        if (state.phase != Phase.PAUSED && state.phase != Phase.SEARCHING) return
-        screen.retryAfter(null)
-        when {
-            elapsed() >= state.deadline -> fail(Problem.NOT_CHOSEN)
-            state.phase == Phase.PAUSED -> proceed()
-        }
+    /** After the pause, at the deadline, or when the screen is shown again. */
+    fun retry() = when {
+        !state.isSearching && !state.isLinking -> Unit
+        elapsed() >= state.deadline -> if (state.isLinking) onLinked(state.search, false) else fail(Problem.NOT_CHOSEN)
+        state.phase == Phase.PAUSED -> proceed()
+        else -> screen.retryAfter(state.deadline - elapsed())
     }
 
-    fun onFinished() {
-        state = state.copy(isFinishing = false)
+    /** The chosen watch has synced for the first time. */
+    fun onSynced(canLink: Boolean) {
+        if (!state.isFinishing || state.phase != Phase.IDLE) return
+        if (!canLink) return finish(isLinked = true)
+        state = state.copy(phase = Phase.LINKING, search = state.search + 1, deadline = elapsed() + SEARCH_MS)
+        screen.retryAfter(SEARCH_MS)
+        screen.link(state.search)
     }
+
+    fun onLinked(search: Int, isLinked: Boolean) {
+        if (state.isLinking && search == state.search) finish(isLinked)
+    }
+
+    private fun finish(isLinked: Boolean) {
+        screen.retryAfter(null)
+        val wasPaired = state.wasPaired
+        state = State(search = state.search)
+        screen.connected(wasPaired, isLinked)
+    }
+
+    /** What was chosen is no BolideOS watch, or an old one. */
+    fun onNoService() = fail(Problem.NO_SERVICE)
 
     private fun enter(phase: Phase) {
         state = state.copy(phase = phase)
     }
 
     private fun fail(problem: Problem) {
-        state = state.copy(phase = Phase.IDLE, problem = problem)
+        screen.retryAfter(null)
+        state = state.copy(phase = Phase.IDLE, problem = problem, isFinishing = false)
     }
 }

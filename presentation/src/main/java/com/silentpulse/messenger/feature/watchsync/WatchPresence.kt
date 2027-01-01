@@ -1,6 +1,7 @@
 package com.silentpulse.messenger.feature.watchsync
 
 import android.companion.AssociationRequest
+import android.companion.BluetoothDeviceFilter
 import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.content.Context
@@ -20,12 +21,6 @@ import javax.inject.Inject
 /** Finds the watch and notices when it is near, both done by Android, so the app needs no scan of its own. */
 class WatchPresence @Inject constructor(private val context: Context) {
 
-    private companion object {
-        /** SilentPulse's and Microcore's services; an advertisement may have room for only one. */
-        val SERVICES = listOf("0000b001", "0000a001")
-            .map { ParcelUuid.fromString("$it-0000-0000-0000-00a57e401d05") }
-    }
-
     /** Android's own dialog to pick a device. */
     val canChoose: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasCompanions()
@@ -43,14 +38,30 @@ class WatchPresence @Inject constructor(private val context: Context) {
     @RequiresApi(Build.VERSION_CODES.O)
     fun choose(from: android.app.Activity, callback: CompanionDeviceManager.Callback) {
         val request = AssociationRequest.Builder()
-        for (service in SERVICES) {
+        for (service in PairedWatches.SERVICES) { // An advertisement may have room for only one.
             request.addDeviceFilter(
                 BluetoothLeDeviceFilter.Builder()
-                    .setScanFilter(ScanFilter.Builder().setServiceUuid(service).build())
+                    .setScanFilter(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(service)).build())
                     .build()
             )
         }
         from.getSystemService(CompanionDeviceManager::class.java).associate(request.build(), callback, null)
+    }
+
+    /** Whether [link] would let Android tell when this watch is near. */
+    fun canLink(address: String) = canObserve && association(address) == null
+
+    /**
+     * Asks the user to link a watch that is paired already. For a single device with a known address Android
+     * 8 to 16 looks among the paired ones first, so it need not be found by a search.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun link(from: android.app.Activity, address: String, callback: CompanionDeviceManager.Callback) {
+        val request = AssociationRequest.Builder()
+            .addDeviceFilter(BluetoothDeviceFilter.Builder().setAddress(address.uppercase()).build())
+            .setSingleDevice(true)
+            .build()
+        from.getSystemService(CompanionDeviceManager::class.java).associate(request, callback, null)
     }
 
     @Suppress("DEPRECATION") // Later versions still fill it in, next to their own extra.

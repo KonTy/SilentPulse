@@ -18,9 +18,7 @@ data class PhoneNotification(
     val title: String,
     val text: String,
     val timeMs: Long,
-    val silent: Boolean,
-    /** Differs when what it says does, also where the user hides that. Stays on the phone. */
-    val content: Int = 0
+    val silent: Boolean
 )
 
 /** All-day events start and end at midnight UTC. */
@@ -38,8 +36,8 @@ data class PhoneContact(val name: String, val numbers: List<String>)
 
 /** What the phone holds right now. Null means it cannot be read, so the watch should keep what it has. */
 interface PhoneData {
-    /** Newest first. */
-    suspend fun notifications(): List<PhoneNotification>?
+    /** Newest first, by [times] when one reader comes again and again. */
+    suspend fun notifications(times: PostTimes = PostTimes()): List<PhoneNotification>?
 
     /** By start time. */
     suspend fun calendar(window: CalendarWindow): List<CalendarEvent>?
@@ -93,11 +91,11 @@ class SelectedPhoneData internal constructor(
     private val calendarRead = TimedRead<List<CalendarEvent>>(limits.readMs, limits.keepMs, keepAwake, elapsed)
     private val contactRead = TimedRead<List<PhoneContact>>(limits.readMs, limits.keepMs, keepAwake, elapsed)
 
-    override suspend fun notifications(): List<PhoneNotification>? {
+    override suspend fun notifications(times: PostTimes): List<PhoneNotification>? {
         if (!preferences.sends(DataKind.NOTIFICATIONS)) return emptyList()
         val excluded = preferences.excludedApps
         val hideText = preferences.hideText
-        return notificationRead.read(excluded to hideText) { notificationSource.read(excluded, hideText) }
+        return notificationRead.read(excluded to hideText) { notificationSource.read(excluded, hideText, times) }
     }
 
     override suspend fun calendar(window: CalendarWindow) =

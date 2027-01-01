@@ -47,6 +47,21 @@ class PhoneDataTest {
     }
 
     @Test
+    fun `one only posted again keeps its time and takes no place from another`() {
+        val times = PostTimes()
+        fun shown(vararg active: ActiveNotification) = select(*times.steady(active.toList()).toTypedArray())
+        val others = Array(50) { notification("n$it", time = 100L + it) }
+        val old = notification("old", time = 1)
+        val first = shown(old, *others)
+        assertEquals(first, shown(old.copy(timeMs = 500), *others))
+        val changed = shown(old.copy(timeMs = 600, text = "Bye"), *others)
+        assertEquals(600L, changed.first().timeMs)
+        assertEquals(50, changed.size)
+        shown(*others)
+        assertEquals("gone and back", 700L, shown(old.copy(timeMs = 700, text = "Bye"), *others).first().timeMs)
+    }
+
+    @Test
     fun `ongoing, local, empty and excluded notifications stay on the phone`() {
         assertEquals(emptyList<PhoneNotification>(), select(
             notification("a", flags = Notification.FLAG_ONGOING_EVENT),

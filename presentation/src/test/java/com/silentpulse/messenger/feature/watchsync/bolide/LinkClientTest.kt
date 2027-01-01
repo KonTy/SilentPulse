@@ -46,7 +46,7 @@ class LinkClientTest {
         watch.live = true
         val client = LinkClient(watch, data, answerMs = 200, now = { now }, zone = { TimeZone.getTimeZone("UTC") })
         var isLive = false
-        client.sync(onLive = { isLive = true; assertEquals("before reading", 1, watch.received.size) })
+        client.sync(onMode = { isLive = true; assertEquals("before reading", 1, watch.received.size) })
         assertTrue(isLive)
         watch.received.clear()
         act(client)
@@ -64,22 +64,10 @@ class LinkClientTest {
     }
 
     @Test
-    fun `a notification only posted again keeps its time and place`() = live { client ->
-        val old = PhoneNotification("old", "Chat", "Ann", "", now - 10, false, content = 1)
-        val new = PhoneNotification("new", "Chat", "Ben", "", now, false, content = 2)
-        val kind = setOf(DataKind.NOTIFICATIONS)
-        data.notifications = listOf(new, old)
-        client.update(kind)
-        data.notifications = listOf(old.copy(timeMs = now + 10), new)
-        assertTrue(client.update(kind).sent.isEmpty())
-        val other = PhoneNotification("other", "Mail", "Eve", "", now + 20, false, content = 3)
-        data.notifications = listOf(other, old.copy(timeMs = now + 15), new)
-        client.update(kind)
-        assertEquals(listOf("other", "new", "old"), watch.items("notifications").map { it["id"] })
-        // Another message whose text is hidden
-        data.notifications = listOf(old.copy(timeMs = now + 30, content = 4), other, new)
-        assertEquals(kind, client.update(kind).sent)
-        assertEquals("old", watch.items("notifications").first()["id"])
+    fun `all updates of one connection share the times of the notifications`() = live { client ->
+        data.usedTimes.clear()
+        repeat(3) { client.update(setOf(DataKind.NOTIFICATIONS)) }
+        assertEquals(1, data.usedTimes.size)
     }
 
     @Test
@@ -100,7 +88,7 @@ class LinkClientTest {
     fun `without live the watch is not asked for more`() = runBlocking {
         for (value in listOf(null, false, "true")) {
             watch.live = value
-            LinkClient(watch, data, answerMs = 200).sync(onLive = { fail("$value") })
+            LinkClient(watch, data, answerMs = 200).sync(onMode = { isLive -> assertFalse("$value", isLive) })
         }
     }
 

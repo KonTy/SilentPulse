@@ -17,12 +17,16 @@ class WatchPresenceService : CompanionDeviceService() {
 
     @Deprecated("Later versions still call it through their replacements")
     override fun onDeviceAppeared(address: String) {
-        val preferences = appComponent.watchSyncPreferences()
-        if (preferences.bolideEnabled && preferences.watch?.address.equals(address, ignoreCase = true)) {
-            appComponent.bolideSync().start(BolideSync.Trigger.APPEARED)
-        }
+        if (isWatch(address)) appComponent.bolideSync().start(BolideSync.Trigger.APPEARED)
     }
 
     @Deprecated("Later versions still call it through their replacements")
-    override fun onDeviceDisappeared(address: String) = Unit
+    override fun onDeviceDisappeared(address: String) {
+        if (isWatch(address)) appComponent.bolideSync().disappeared()
+    }
+
+    private fun isWatch(address: String): Boolean {
+        val preferences = appComponent.watchSyncPreferences()
+        return preferences.bolideEnabled && preferences.watch?.address.equals(address, ignoreCase = true)
+    }
 }

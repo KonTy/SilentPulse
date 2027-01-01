@@ -27,13 +27,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 class BolideSyncTest {
     private val log: MutableList<String> = Collections.synchronizedList(ArrayList())
-    private val preferences = WatchSyncPreferences(MemoryPreferences())
+    private val preferences = WatchSyncPreferences(MemoryPreferences()).apply { bolideEnabled = true }
     private val links = ArrayDeque<Link>()
+    private var isNoticed = true
     private val awake = AtomicInteger()
     private val pauses = CopyOnWriteArrayList<Long>()
     private val longPause = Channel<Unit>()
     private val radio = object : BolideRadio {
         override val isPaired = true
+        override val noticesWatch get() = isNoticed
         override fun link(): BolideLink = links.removeFirst()
         override fun keepAwake(limitMs: Long): AutoCloseable {
             awake.incrementAndGet()
@@ -252,6 +254,7 @@ class BolideSyncTest {
 
     @Test
     fun `an app that Android started again goes on with a live watch only`() {
+        preferences.bolideEnabled = false
         sync.resumeLive()
         preferences.bolideEnabled = true
         sync.resumeLive()
@@ -376,10 +379,10 @@ class BolideSyncTest {
         val restarted = newSync()
         restarted.resumeLive()
         eventually("goes on") { pauses.last() == 1_500_000L }
-        restarted.start(BolideSync.Trigger.APPEARED)
         Thread.sleep(50)
         assertEquals(1_500_000L, pauses.last())
         restarted.stop()
+        eventually("stopped") { restarted.state.value == BolideSync.State.IDLE }
 
         preferences.watch = WatchSyncPreferences.Watch("11:22:33:44:55:66", "Two")
         val count = pauses.size
@@ -387,6 +390,122 @@ class BolideSyncTest {
         restarted.start(BolideSync.Trigger.WAIT)
         eventually("live") { restarted.state.value == BolideSync.State.LIVE }
         assertEquals(count, pauses.size)
+    }
+
+    /** An Instant watch that failed until the phone leaves it alone for half an hour. */
+    private fun failUntilSlow() {
+        repeat(7) { links += Link("brief", live = true, leavesAfterSync = true) }
+        sync.start(BolideSync.Trigger.USER)
+        eventually("slow") { pauses.lastOrNull() == 1_800_000L && links.isEmpty() }
+    }
+
+    @Test
+    fun `a watch that left Instant is not missed when it comes for its scheduled sync`() {
+        failUntilSlow()
+        sync.disappeared()
+        sync.start(BolideSync.Trigger.APPEARED)
+        Thread.sleep(50)
+        assertEquals("only the broken connection", 7, log.count { it == "brief connect" })
+
+        sync.disappeared()
+        time.addAndGet(60_000)
+        links += Link("scheduled")
+        sync.start(BolideSync.Trigger.APPEARED)
+        eventually("synced") { "scheduled close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertFalse(preferences.bolideLive)
+        assertEquals(WatchSyncPreferences.Breaks().count, preferences.bolidePairing.breaks.count)
+        assertEquals(7, pauses.size)
+    }
+
+    @Test
+    fun `it is not missed after the app was restarted either`() {
+        failUntilSlow()
+        sync.stop()
+        eventually("stopped") { sync.state.value == BolideSync.State.IDLE }
+        val restarted = newSync()
+        restarted.resumeLive()
+        eventually("pausing") { pauses.size == 8 }
+        links += Link("scheduled")
+        restarted.start(BolideSync.Trigger.APPEARED)
+        eventually("synced") { "scheduled close" in log && restarted.state.value == BolideSync.State.IDLE }
+        assertEquals(8, pauses.size)
+    }
+
+    @Test
+    fun `a new presence brings one try, not more`() {
+        failUntilSlow()
+        sync.disappeared()
+        time.addAndGet(60_000)
+        links += Link("again", live = true, leavesAfterSync = true)
+        repeat(5) { sync.start(BolideSync.Trigger.APPEARED) }
+        eventually("longer") { pauses.lastOrNull() == 3_600_000L }
+        repeat(5) { sync.start(BolideSync.Trigger.APPEARED) }
+        Thread.sleep(50)
+        assertEquals(8, pauses.size)
+    }
+
+    @Test
+    fun `leaving Instant counts even when that sync breaks off`() {
+        failUntilSlow()
+        sync.disappeared()
+        time.addAndGet(60_000)
+        repeat(3) { links += Link("scheduled", acceptsEnd = false) }
+        sync.start(BolideSync.Trigger.APPEARED)
+        eventually("failed") { "scheduled close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertFalse(preferences.bolideLive)
+        assertEquals(0, preferences.bolidePairing.breaks.count)
+    }
+
+    @Test
+    fun `where nobody notices the watch, its service waits again instead of a long pause`() {
+        isNoticed = false
+        repeat(7) { links += Link("brief", live = true, leavesAfterSync = true) }
+        sync.start(BolideSync.Trigger.USER)
+        eventually("left to the service") { links.isEmpty() && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(6, pauses.size)
+        eventually("asleep") { awake.get() == 0 }
+        links += Link("scheduled")
+        sync.start(BolideSync.Trigger.WAIT)
+        eventually("synced") { "scheduled close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(6, pauses.size)
+        assertFalse(preferences.bolideLive)
+    }
+
+    @Test
+    fun `no frame follows once the watch is removed, replaced or switched off`() {
+        for ((name, retire) in listOf<Pair<String, () -> Unit>>(
+            "removed" to { preferences.watch = null },
+            "replaced" to { preferences.watch = WatchSyncPreferences.Watch("11:22:33:44:55:66", "Two") },
+            "off" to { preferences.bolideEnabled = false }
+        )) {
+            preferences.watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "One")
+            preferences.bolideEnabled = true
+            val link = Link(name)
+            link.afterFrame = { type ->
+                if (type == "notifications") {
+                    link.afterFrame = {}
+                    retire()
+                }
+            }
+            links += link
+            sync.start(BolideSync.Trigger.USER)
+            eventually(name) { "$name close" in log && sync.state.value == BolideSync.State.IDLE }
+            assertEquals(listOf("hello", "hello", "notifications"), link.frames)
+            assertNull(preferences.bolideProblem)
+        }
+    }
+
+    @Test
+    fun `a watch switched off while it connects hears nothing at all`() {
+        val gate = CompletableDeferred<Unit>()
+        val link = Link("one", gate = gate)
+        links += link
+        sync.start(BolideSync.Trigger.USER)
+        eventually("connecting") { log.isNotEmpty() }
+        preferences.bolideEnabled = false
+        gate.complete(Unit)
+        eventually("closed") { "one close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertTrue(link.frames.isEmpty())
     }
 
     @Test
@@ -449,7 +568,7 @@ class BolideSyncTest {
             fun field(name: String) = Regex("\"$name\":\"([^\"]*)\"").find(text)?.groupValues?.get(1)
             val type = field("type")
             repeat(2) {
-                permit.ifValid { frames += type.orEmpty() } ?: throw permit.tightened()
+                permit.ifValid { frames += type.orEmpty() } ?: throw permit.ended()
                 afterFrame(type.orEmpty())
             }
             sent += type.orEmpty()

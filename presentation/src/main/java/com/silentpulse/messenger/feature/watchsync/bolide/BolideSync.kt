@@ -3,9 +3,11 @@ package com.silentpulse.messenger.feature.watchsync.bolide
 import android.content.Context
 import android.os.SystemClock
 import com.silentpulse.messenger.feature.watchsync.BluetoothAccess
+import com.silentpulse.messenger.feature.watchsync.PrivacyGate
 import com.silentpulse.messenger.feature.watchsync.PrivacyTightened
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
+import com.silentpulse.messenger.feature.watchsync.WatchPresence
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import com.silentpulse.messenger.feature.watchsync.releaseEach
 import com.silentpulse.messenger.feature.watchsync.source.AndroidPhoneChanges
@@ -47,10 +49,10 @@ class BolideSync internal constructor(
 ) {
     @Inject constructor(
         context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess,
-        data: SelectedPhoneData.Factory, changes: AndroidPhoneChanges
+        data: SelectedPhoneData.Factory, changes: AndroidPhoneChanges, presence: WatchPresence
     ) : this(
         preferences, data.create(SelectedPhoneData.Limits.BOLIDE),
-        AndroidBolideRadio(context, bluetooth, preferences), changes, elapsed = SystemClock::elapsedRealtime
+        AndroidBolideRadio(context, bluetooth, preferences, presence), changes, elapsed = SystemClock::elapsedRealtime
     )
 
     enum class State {
@@ -77,6 +79,8 @@ class BolideSync internal constructor(
         const val SESSION_MS = 180_000L
         /** The end of a sync can look to Android as if the watch came back. */
         const val SEEN_AGAIN_MS = 60_000L
+        /** A connection that breaks can look to Android as if the watch left and came back. */
+        const val GONE_MS = 60_000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -88,12 +92,16 @@ class BolideSync internal constructor(
         val reconnects = Reconnects(pairing, now)
         lateinit var job: Job
         @Volatile var isPausing = false
+        /** The watch came back from being away, perhaps for a short while and on a schedule by now. */
+        var isNewPresence = false
     }
 
     /** One connection at a time: the next starts only after the last has closed. */
     private val radioInUse = Mutex()
     private var current: Attempt? = null
     @Volatile private var syncedAt: Long? = null
+    /** Null while the watch is near. After a start nobody knows, so it may have been away. */
+    @Volatile private var goneAt: Long? = -GONE_MS
 
     val state: StateFlow<State> = _state
 
@@ -105,17 +113,26 @@ class BolideSync internal constructor(
     /** Does nothing while a sync runs. Waiting for the watch gives way to a sync that can start now. */
     @Synchronized
     fun start(trigger: Trigger) {
+        val wasGone = goneAt?.let { elapsed() - it >= GONE_MS } == true
+        if (trigger == Trigger.APPEARED) goneAt = null
         val recent = syncedAt?.let { elapsed() - it < SEEN_AGAIN_MS } == true
         if (trigger == Trigger.APPEARED && recent) return
         current?.takeIf { it.job.isActive }?.let { running ->
             if (!running.isWaiting || trigger == Trigger.WAIT) return
-            if (trigger == Trigger.APPEARED && running.isPausing && !running.reconnects.allowsAppearance) return
+            val isSamePresence = !wasGone && !running.reconnects.allowsAppearance
+            if (trigger == Trigger.APPEARED && running.isPausing && isSamePresence) return
             running.job.cancel()
         }
         val attempt = Attempt(preferences.bolidePairing, isWaiting = trigger == Trigger.WAIT)
+        attempt.isNewPresence = trigger == Trigger.APPEARED && (wasGone || attempt.reconnects.allowsAppearance)
         if (trigger == Trigger.USER) attempt.reconnects.reset()
         current = attempt
         attempt.job = scope.launch { radioInUse.withLock { run(trigger, attempt) } }
+    }
+
+    /** Android lost sight of the watch. */
+    fun disappeared() {
+        goneAt = elapsed()
     }
 
     /** After Android started the app again, which it does not always tell as a watch that appeared. */
@@ -143,6 +160,10 @@ class BolideSync internal constructor(
                 } ?: break
                 attempt.reconnects.ended(liveMs)
                 next = Trigger.WAIT
+                if (attempt.reconnects.isSlow && !radio.noticesWatch) {
+                    problem = SyncProblem.INTERRUPTED // Who waits without notice has pauses of its own.
+                    break
+                }
             }
         } catch (e: SyncException) {
             currentCoroutineContext().ensureActive() // A cancelled attempt has nothing to report.
@@ -158,11 +179,19 @@ class BolideSync internal constructor(
     /** Leaves a watch that keeps failing alone for a while. */
     private suspend fun pause(trigger: Trigger, attempt: Attempt) {
         val left = attempt.reconnects.pauseLeft()
-        if (left == 0L || trigger == Trigger.APPEARED && attempt.reconnects.allowsAppearance) return
+        if (left == 0L || trigger == Trigger.APPEARED && attempt.isNewPresence) return
+        val isNoticed = radio.noticesWatch
+        if (!isNoticed && attempt.reconnects.isSlow) return
         _state.value = State.WAITING
         attempt.isPausing = true
         attempt.isWaiting = true
-        radio.pause(left)
+        // Asleep, the phone would stretch a short pause over the next visit of a watch nobody tells it about
+        val awake = if (isNoticed) null else radio.keepAwake(left + RETRY_MS)
+        try {
+            radio.pause(left)
+        } finally {
+            awake?.close()
+        }
         attempt.isPausing = false
     }
 
@@ -201,11 +230,11 @@ class BolideSync internal constructor(
             problem == SyncProblem.NOT_FOUND
 
     /** Everything read and sent in one [transfer] has the permit from its start. */
-    private inner class PermittedChannel(private val link: BolideLink) : LinkChannel {
-        private var permit = preferences.privacy.permit()
+    private class PermittedChannel(private val link: BolideLink, private val access: PrivacyGate.Access) : LinkChannel {
+        private var permit = access.permit()
 
         suspend fun <T> transfer(block: suspend () -> T): T {
-            permit = preferences.privacy.permit()
+            permit = access.permit()
             return permit.run(block)
         }
 
@@ -219,10 +248,11 @@ class BolideSync internal constructor(
         if (!byUser && !isPaired) throw SyncException(SyncProblem.NOT_PAIRED, "not paired")
         var awake = if (patiently) null else radio.keepAwake(SESSION_MS)
         val pending = PendingChanges(delays, radio::keepAwake)
-        val channel = PermittedChannel(link)
+        val channel = PermittedChannel(link, attempt.pairing.access)
         var observing: AutoCloseable? = null
         try {
             link.connect(patiently)
+            goneAt = null
             attempt.isWaiting = false
             if (awake == null) awake = radio.keepAwake(SESSION_MS)
             _state.value = if (byUser && !isPaired) State.PAIRING else State.SYNCING
@@ -231,7 +261,11 @@ class BolideSync internal constructor(
                 if (byUser) link.bond()
                 _state.value = State.SYNCING
                 link.open()
-                channel.transfer { client.sync(first) { observing = changes.observe(pending) } }
+                channel.transfer {
+                    client.sync(first) { isLive ->
+                        if (isLive) observing = changes.observe(pending) else attempt.pairing.notLive()
+                    }
+                }
             } ?: throw SyncException(SyncProblem.INTERRUPTED, "sync took too long")
             currentCoroutineContext().ensureActive()
             attempt.pairing.synced(System.currentTimeMillis(), report.notSent, live = observing != null)

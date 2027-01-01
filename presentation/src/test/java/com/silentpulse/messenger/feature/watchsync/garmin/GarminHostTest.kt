@@ -26,6 +26,7 @@ import javax.crypto.spec.SecretKeySpec
 class GarminHostTest {
     private val key = ByteArray(32) { it.toByte() }
     private val preferences = WatchSyncPreferences(MemoryPreferences()).apply {
+        garminEnabled = true
         setGarminKey(key.joinToString("") { "%02x".format(it) })
     }
     private val scope = CoroutineScope(Dispatchers.Default)
@@ -43,7 +44,8 @@ class GarminHostTest {
         limits: GarminHost.Limits = GarminHost.Limits(),
         read: suspend () -> GarminItems.Snapshot = { GarminItems.read(data, now, TimeZone.getDefault()) }
     ) = scope.launch {
-        GarminHost(key, radio, preferences.garminPairing!!, preferences.privacy, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
+        val pairing = preferences.garminPairing!!
+        GarminHost(key, radio, pairing, pairing.access, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
     }.also { radio.started() }
 
     private fun eventually(what: String, check: () -> Boolean) {
@@ -204,8 +206,7 @@ class GarminHostTest {
         server.close()
     }
 
-    @Test
-    fun `no part follows a choice to send less, even when it was asked for before`() {
+    private fun noPartAfter(choose: () -> Unit) {
         host()
         val watch = Watch("a")
         watch.hello()
@@ -219,7 +220,7 @@ class GarminHostTest {
         radio.listener.onSent("a", true)
         radio.listener.onWrite("a", radio.nextRequest(), watch.fetchFrame(18))
         val reply = watch.requestReply()
-        preferences.hideText = true
+        choose()
         radio.unblock()
         assertEquals("a", radio.disconnected.poll(5, TimeUnit.SECONDS))
         assertNull(radio.answer(reply))
@@ -227,13 +228,26 @@ class GarminHostTest {
     }
 
     @Test
+    fun `no part follows a choice to send less, even when it was asked for before`() =
+        noPartAfter { preferences.hideText = true }
+
+    @Test
+    fun `no part follows once the key is deleted`() = noPartAfter { preferences.removeGarminKey() }
+
+    @Test
+    fun `no part follows once there is another key`() = noPartAfter { preferences.setGarminKey("ab".repeat(32)) }
+
+    @Test
+    fun `no part follows once Garmin is switched off`() = noPartAfter { preferences.garminEnabled = false }
+
+    @Test
     fun `a receipt under a former key does not count for the next watch`() {
         host()
         val former = Watch("a")
-        preferences.setGarminKey("ab".repeat(32))
         former.hello()
         former.subscribe()
         val reply = former.readReply()!!
+        preferences.setGarminKey("ab".repeat(32))
         former.confirm(reply.copyOfRange(7, 11))
         val name = "16-" + reply.copyOfRange(7, 11).joinToString("") { "%02x".format(it) }
         assertEquals(GarminItems.notifications(emptyList()).name, name)
@@ -248,7 +262,9 @@ class GarminHostTest {
         })) {
             val broken = FakeRadio(answers = false)
             val job = scope.launch {
-                GarminHost(key, broken, preferences.garminPairing!!, preferences.privacy, GarminHost.Limits(startMs = 200), { error("") }, {}, {}).run()
+                val pairing = preferences.garminPairing!!
+                val limits = GarminHost.Limits(startMs = 200)
+                GarminHost(key, broken, pairing, pairing.access, limits, { error("") }, {}, {}).run()
             }
             broken.opened.poll(5, TimeUnit.SECONDS)
             fail(broken)

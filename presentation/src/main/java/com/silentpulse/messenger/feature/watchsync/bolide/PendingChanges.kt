@@ -68,10 +68,13 @@ internal class PendingChanges(
         failures.keys.retainAll(report.notSent)
         for (kind in report.notSent.filter { it !in due }) {
             val count = failures[kind] ?: 0
-            failures[kind] = count + 1
-            var delayMs = delays.retryMs
-            repeat(count) { delayMs *= 5 }
-            val at = if (count < RETRIES) now() + delayMs else NO_TIMER
+            var at = NO_TIMER
+            if (count < RETRIES) {
+                failures[kind] = count + 1
+                var delayMs = delays.retryMs
+                repeat(count) { delayMs *= 5 }
+                at = now() + delayMs
+            }
             due[kind] = Due(at, at, isQuick = false)
         }
     }

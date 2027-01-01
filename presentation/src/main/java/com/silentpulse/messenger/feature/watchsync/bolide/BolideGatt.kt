@@ -175,7 +175,7 @@ internal class BolideGatt(private val context: Context, private val device: Blue
                     outlet.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     outlet.value = frame
                     gatt.writeCharacteristic(outlet)
-                } ?: throw permit.tightened()
+                } ?: throw permit.ended()
             }
         }
     }

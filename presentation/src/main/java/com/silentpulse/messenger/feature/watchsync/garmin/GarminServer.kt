@@ -68,7 +68,7 @@ class GarminServer internal constructor(
         var ended = State.OFF
         try {
             GarminHost(
-                pairing.key, newRadio(), pairing, preferences.privacy,
+                pairing.key, newRadio(), pairing, pairing.access,
                 readItems = { GarminItems.read(data, System.currentTimeMillis(), TimeZone.getDefault()) },
                 onWaiting = { _state.value = State.WAITING },
                 onSynced = { notSent -> pairing.synced(System.currentTimeMillis(), notSent) }

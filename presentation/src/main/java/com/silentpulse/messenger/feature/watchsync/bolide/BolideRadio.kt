@@ -10,10 +10,10 @@ import android.os.Looper
 import android.os.SystemClock
 import com.silentpulse.messenger.feature.watchsync.BluetoothAccess
 import com.silentpulse.messenger.feature.watchsync.PrivacyGate
-import com.silentpulse.messenger.feature.watchsync.PrivacyTightened
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.SyncWakeLock
+import com.silentpulse.messenger.feature.watchsync.WatchPresence
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,7 +27,7 @@ internal interface BolideLink {
     suspend fun bond()
     /** Prepares the link for [send] and [receive]. */
     suspend fun open()
-    /** Asks [permit] before every single write, and throws [PrivacyTightened] when it is not valid any more. */
+    /** Asks [permit] before every single write, and throws why when it is not valid any more. */
     suspend fun send(message: ByteArray, permit: PrivacyGate.Permit)
     suspend fun receive(): ByteArray
     /** Saves power between two messages. They still work, only slower. */
@@ -38,6 +38,8 @@ internal interface BolideLink {
 /** The phone's Bluetooth as far as [BolideSync] needs it. */
 internal interface BolideRadio {
     val isPaired: Boolean
+    /** Android tells when the watch comes near. */
+    val noticesWatch: Boolean
     /** Throws [SyncException] when there is no way to connect now. */
     fun link(): BolideLink
     fun keepAwake(limitMs: Long): AutoCloseable
@@ -49,11 +51,15 @@ internal interface BolideRadio {
 internal class AndroidBolideRadio(
     private val context: Context,
     private val bluetooth: BluetoothAccess,
-    private val preferences: WatchSyncPreferences
+    private val preferences: WatchSyncPreferences,
+    private val presence: WatchPresence
 ) : BolideRadio {
 
     override val isPaired: Boolean
         get() = bluetooth.canConnect && device()?.bondState == BluetoothDevice.BOND_BONDED
+
+    override val noticesWatch: Boolean
+        get() = preferences.watch?.let { presence.observe(it.address) } == true
 
     override fun link(): BolideLink {
         if (!bluetooth.canConnect) throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")

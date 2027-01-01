@@ -41,36 +41,69 @@ class WatchSyncPreferencesTest {
         assertTrue(memory.listeners.isEmpty())
     }
 
+    private fun ends(pairing: () -> PrivacyGate.Access, choose: () -> Unit): Boolean {
+        val permit = pairing().permit()
+        assertEquals(1, permit.ifValid { 1 })
+        choose()
+        return permit.ifValid { 1 } == null
+    }
+
+    private fun enable() {
+        preferences.watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "Watch")
+        preferences.setGarminKey(key)
+        preferences.bolideEnabled = true
+        preferences.garminEnabled = true
+    }
+
     @Test
     fun `a permit ends with every choice to send less, and with no other`() {
+        enable()
         preferences.excludedApps = setOf("bank")
-        fun ends(choose: () -> Unit): Boolean {
-            val permit = preferences.privacy.permit()
-            assertEquals(1, permit.ifValid { 1 })
-            choose()
-            return permit.ifValid { 1 } == null
+        for (pairing in listOf({ preferences.bolidePairing.access }, { preferences.garminPairing!!.access })) {
+            assertFalse(ends(pairing) { DataKind.values().forEach { preferences.setSends(it, true) } })
+            assertFalse(ends(pairing) { preferences.excludedApps = emptySet() })
+            assertFalse(ends(pairing) { preferences.hideText = false })
+            for (kind in DataKind.values()) assertTrue(ends(pairing) { preferences.setSends(kind, false) })
+            assertTrue(ends(pairing) { preferences.excludedApps = setOf("chat") })
+            assertTrue(ends(pairing) { preferences.hideText = true })
         }
-        assertFalse(ends { DataKind.values().forEach { preferences.setSends(it, true) } })
-        assertFalse(ends { preferences.excludedApps = emptySet() })
-        assertFalse(ends { preferences.hideText = false })
-        assertFalse(ends { preferences.bolideEnabled = true })
-        for (kind in DataKind.values()) assertTrue(ends { preferences.setSends(kind, false) })
-        assertTrue(ends { preferences.excludedApps = setOf("chat") })
-        assertTrue(ends { preferences.hideText = true })
-        assertTrue(ends { preferences.bolideEnabled = false })
-        assertTrue(ends { preferences.garminEnabled = false })
+    }
+
+    @Test
+    fun `a permit ends with its own pairing or transport, and a new one is worth nothing either`() {
+        val bolide = listOf<() -> Unit>(
+            { preferences.bolideEnabled = false }, { preferences.watch = null },
+            { preferences.watch = WatchSyncPreferences.Watch("11:22:33:44:55:66", "Other") }
+        )
+        val garmin = listOf<() -> Unit>(
+            { preferences.garminEnabled = false }, { preferences.removeGarminKey() },
+            { preferences.setGarminKey("0".repeat(64)) }
+        )
+        for (retire in bolide + garmin) {
+            enable()
+            val accesses = listOf(preferences.bolidePairing.access, preferences.garminPairing!!.access)
+            val (own, other) = if (retire in bolide) accesses else accesses.reversed()
+            val otherPermit = other.permit()
+            assertTrue(ends({ own }, retire))
+            assertNull(own.permit().ifValid { 1 })
+            assertEquals(1, otherPermit.ifValid { 1 })
+        }
     }
 
     @Test
     fun `no write comes after the choice, whatever the timing`() {
-        repeat(300) {
-            val permit = preferences.privacy.permit()
+        val choices = listOf<() -> Unit>(
+            { preferences.hideText = true }, { preferences.watch = null }, { preferences.bolideEnabled = false }
+        )
+        for (choose in choices) repeat(100) {
+            enable()
+            val permit = preferences.bolidePairing.access.permit()
             val chosen = AtomicBoolean()
             val wroteAfter = AtomicBoolean()
             val writer = thread {
                 while (permit.ifValid { if (chosen.get()) wroteAfter.set(true) } != null) Unit
             }
-            preferences.hideText = true
+            choose()
             chosen.set(true)
             writer.join()
             assertFalse(wroteAfter.get())

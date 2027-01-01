@@ -50,13 +50,13 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     var bolideEnabled: Boolean
         get() = preferences.getBoolean("bolide_enabled", false)
-        set(value) = choose(null, isTighter = !value) { putBoolean("bolide_enabled", value) }
+        set(value) = privacy.whileNothingIsSent { edit { putBoolean("bolide_enabled", value) } }
 
     var watch: Watch?
         get() = preferences.getString("bolide_address", null)?.let { address ->
             Watch(address, preferences.getString("bolide_name", null) ?: address)
         }
-        @Synchronized set(value) {
+        set(value) = changePairing {
             if (!value?.address.equals(watch?.address, ignoreCase = true)) bolidePairing = BolidePairing()
             edit {
                 putString("bolide_address", value?.address)
@@ -93,12 +93,19 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     /** Once another watch is chosen, what this one still reports is dropped. */
     inner class BolidePairing internal constructor() {
+        val access = privacy.Access { bolideEnabled && bolidePairing === this }
+
         fun synced(time: Long, notSent: Set<DataKind>, live: Boolean = false) = save {
             putLong("bolide_last_sync", time)
             putBoolean("bolide_live", live)
             putStringSet("bolide_not_sent", notSent.mapTo(HashSet()) { it.name })
             remove("bolide_problem")
-            if (!live) remove("bolide_breaks")
+        }
+
+        /** The watch syncs at times of its own, so what became of the connections before is of no interest. */
+        fun notLive() = save {
+            putBoolean("bolide_live", false)
+            remove("bolide_breaks")
         }
 
         var breaks: Breaks
@@ -117,7 +124,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     var garminEnabled: Boolean
         get() = preferences.getBoolean("garmin_enabled", false)
-        set(value) = choose(null, isTighter = !value) { putBoolean("garmin_enabled", value) }
+        set(value) = privacy.whileNothingIsSent { edit { putBoolean("garmin_enabled", value) } }
 
     val garminKey: ByteArray?
         get() = preferences.getString("garmin_key", null)?.let(GarminProtocol::parseKey)
@@ -131,8 +138,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     fun removeGarminKey() = saveGarminKey(null)
 
-    @Synchronized
-    private fun saveGarminKey(key: String?) {
+    private fun saveGarminKey(key: String?) = changePairing {
         edit {
             putString("garmin_key", key)
             remove("garmin_delivered")
@@ -153,6 +159,8 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     /** Once another key is set, this one knows of nothing delivered and what it still reports is dropped. */
     inner class GarminPairing internal constructor(val key: ByteArray) : DeliveredItems {
+        val access = privacy.Access { garminEnabled && garminPairing === this }
+
         fun synced(time: Long, notSent: Set<DataKind>) = ifCurrent {
             edit {
                 putLong("garmin_last_sync", time)
@@ -201,7 +209,11 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
         return DataKind.values().filterTo(LinkedHashSet()) { it.name in names }
     }
 
-    private fun choose(kind: DataKind?, isTighter: Boolean, change: SharedPreferences.Editor.() -> Unit) =
+    /** Always in this order, as a write asks for the pairing while it holds the first lock. */
+    private fun changePairing(change: () -> Unit) =
+        privacy.whileNothingIsSent { synchronized(this, change) }
+
+    private fun choose(kind: DataKind, isTighter: Boolean, change: SharedPreferences.Editor.() -> Unit) =
         if (isTighter) privacy.tighten(kind) { edit(change) } else edit(change)
 
     private inline fun edit(change: SharedPreferences.Editor.() -> Unit) =

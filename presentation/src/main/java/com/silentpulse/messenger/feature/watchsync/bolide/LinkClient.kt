@@ -5,7 +5,7 @@ import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.source.CalendarWindow
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneData
-import com.silentpulse.messenger.feature.watchsync.source.PhoneNotification
+import com.silentpulse.messenger.feature.watchsync.source.PostTimes
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.TimeZone
@@ -39,13 +39,13 @@ internal class LinkClient(
     private val notSent = LinkedHashSet<DataKind>()
     private val refused = LinkedHashSet<DataKind>()
     private var watchName: String? = null
-    private var shown = emptyMap<String, PhoneNotification>()
+    private val postTimes = PostTimes()
 
     /**
-     * Sends everything once, [first] before the rest. [onLive] is called before anything is read if the
+     * Sends everything once, [first] before the rest. [onMode] is told before anything is read whether the
      * watch will take [update]s after it.
      */
-    suspend fun sync(first: DataKind? = null, onLive: () -> Unit = {}): LinkReport {
+    suspend fun sync(first: DataKind? = null, onMode: (isLive: Boolean) -> Unit = {}): LinkReport {
         channel.send(LinkMessages.hello(now(), zone().id))
         val hello = answer { it as? WatchMessage.Hello }
         if (hello.version != LinkMessages.VERSION) {
@@ -53,7 +53,7 @@ internal class LinkClient(
         }
         held += hello.digests
         watchName = hello.name
-        if (hello.live) onLive()
+        onMode(hello.live)
         val sent = send(setOfNotNull(first) + DataKind.values())
         complete()
         return report(sent)
@@ -103,21 +103,12 @@ internal class LinkClient(
     }
 
     private suspend fun read(kind: DataKind): LinkSet? = when (kind) {
-        DataKind.NOTIFICATIONS -> data.notifications()?.let { LinkMessages.notifications(steady(it)) }
+        DataKind.NOTIFICATIONS -> data.notifications(postTimes)?.let(LinkMessages::notifications)
         DataKind.CALENDAR -> {
             val window = CalendarWindow(now(), CALENDAR_FIRST_DAY, CALENDAR_DAYS, zone())
             data.calendar(window)?.let { LinkMessages.calendar(it, window.fromMs, window.toMs) }
         }
         DataKind.CONTACTS -> data.contacts()?.let(LinkMessages::contacts)
-    }
-
-    /** One that was only posted again keeps its time, or it would look changed and move up. */
-    private fun steady(notifications: List<PhoneNotification>): List<PhoneNotification> {
-        val steady = notifications.map { new ->
-            shown[new.id]?.takeIf { it.copy(timeMs = new.timeMs) == new } ?: new
-        }.sortedByDescending(PhoneNotification::timeMs)
-        shown = steady.associateBy(PhoneNotification::id)
-        return steady
     }
 
     /** True once the watch has stored the whole set. */

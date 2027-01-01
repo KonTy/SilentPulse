@@ -23,7 +23,7 @@ internal class Reconnects(private val watch: WatchSyncPreferences.BolidePairing,
     /** The quick tries are used up. */
     val isSlow get() = watch.breaks.count > QUICK
 
-    /** Whether a watch that appears may cut a pause short. */
+    /** Whether a watch that appears may cut a pause short even if it was not seen leaving. */
     val allowsAppearance get() = watch.breaks.let { it.count == 0 || now() - it.lastAt >= AWAY_MS }
 
     fun ended(liveMs: Long) {

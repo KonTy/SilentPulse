@@ -8,8 +8,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** The user chose to send less, of [kind] or of everything, than when this data was read. */
-internal class PrivacyTightened(val kind: DataKind?) : Exception()
+/** The user chose to send less of [kind] than when this data was read. */
+internal class PrivacyTightened(val kind: DataKind) : Exception()
 
 /**
  * Makes a choice to send less count at once. What was read before it has a [Permit] of an older
@@ -22,37 +22,46 @@ class PrivacyGate {
 
     /** When this returns, nothing read before is written any more. */
     @Synchronized
-    fun tighten(kind: DataKind?, save: () -> Unit) {
+    fun tighten(kind: DataKind, save: () -> Unit) {
         generation++
         tightened = kind
         save()
         observers.toList().forEach { it() }
     }
 
-    /** Taken before the choices are read. */
+    /** For changes of who may be sent anything. */
     @Synchronized
-    fun permit() = Permit(generation)
+    fun whileNothingIsSent(change: () -> Unit) = change()
 
-    /** [onTightened] has to be quick. */
-    @Synchronized
-    fun observe(onTightened: () -> Unit): AutoCloseable {
-        observers += onTightened
-        return AutoCloseable { synchronized(this) { observers -= onTightened } }
+    /** What one pairing needs to send. Worth nothing once [isInUse] is false. */
+    inner class Access(private val isInUse: () -> Boolean) {
+        /** Taken before the choices are read. */
+        fun permit() = synchronized(this@PrivacyGate) { Permit(generation, isInUse) }
+
+        /** [onTightened] has to be quick. */
+        fun observe(onTightened: () -> Unit): AutoCloseable = synchronized(this@PrivacyGate) {
+            observers += onTightened
+            AutoCloseable { synchronized(this@PrivacyGate) { observers -= onTightened } }
+        }
     }
 
-    inner class Permit internal constructor(private val of: Int) {
+    inner class Permit internal constructor(private val of: Int, private val isInUse: () -> Boolean) {
 
-        /** Null, without calling [write], when the user has chosen to send less since. */
+        /** Null, without calling [write], when the user has chosen to send less since, or nothing at all. */
         fun <T : Any> ifValid(write: () -> T): T? = synchronized(this@PrivacyGate) {
-            if (of == generation) write() else null
+            if (of == generation && isInUse()) write() else null
         }
 
-        internal fun tightened() = PrivacyTightened(synchronized(this@PrivacyGate) { tightened })
+        /** Why it is not valid. Without its pairing there is nothing to go on with. */
+        internal fun ended(): Exception = synchronized(this@PrivacyGate) {
+            tightened?.takeIf { of != generation && isInUse() }?.let(::PrivacyTightened)
+                ?: CancellationException("not in use any more")
+        }
 
         /** Breaks [block] off and throws [PrivacyTightened] as soon as this is not valid any more. */
         internal suspend fun <T> run(block: suspend () -> T): T = coroutineScope {
             val running = async(start = CoroutineStart.LAZY) { block() }
-            val watching = observe { running.cancel() }
+            val watching = Access(isInUse).observe { running.cancel() }
             try {
                 check()
                 running.await().also { check() }
@@ -67,7 +76,7 @@ class PrivacyGate {
         }
 
         private fun check() {
-            ifValid { } ?: throw tightened()
+            ifValid { } ?: throw ended()
         }
     }
 }
