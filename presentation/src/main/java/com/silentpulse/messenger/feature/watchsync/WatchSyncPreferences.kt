@@ -52,10 +52,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
         }
 
     /** What the last sync left out because it could not be read or the watch refused it. */
-    val bolideNotSent: Set<DataKind>
-        get() = preferences.getStringSet("bolide_not_sent", null).orEmpty().let { names ->
-            DataKind.values().filterTo(LinkedHashSet()) { it.name in names }
-        }
+    val bolideNotSent: Set<DataKind> get() = kinds("bolide_not_sent")
 
     fun bolideSynced(time: Long, notSent: Set<DataKind>) = edit {
         putLong("bolide_last_sync", time)
@@ -87,9 +84,14 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
         remove("garmin_delivered")
     }
 
-    var garminLastSync: Long
-        get() = preferences.getLong("garmin_last_sync", 0)
-        set(value) = edit { putLong("garmin_last_sync", value) }
+    val garminLastSync: Long get() = preferences.getLong("garmin_last_sync", 0)
+
+    val garminNotSent: Set<DataKind> get() = kinds("garmin_not_sent")
+
+    fun garminSynced(time: Long, notSent: Set<DataKind>) = edit {
+        putLong("garmin_last_sync", time)
+        putStringSet("garmin_not_sent", notSent.mapTo(HashSet()) { it.name })
+    }
 
     override fun isDelivered(name: String) = name in delivered()
 
@@ -114,6 +116,11 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
     var hideText: Boolean
         get() = preferences.getBoolean("hide_text", false)
         set(value) = edit { putBoolean("hide_text", value) }
+
+    private fun kinds(key: String): Set<DataKind> {
+        val names = preferences.getStringSet(key, null).orEmpty()
+        return DataKind.values().filterTo(LinkedHashSet()) { it.name in names }
+    }
 
     private inline fun edit(change: SharedPreferences.Editor.() -> Unit) =
         preferences.edit().apply(change).apply()

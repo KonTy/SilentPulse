@@ -20,7 +20,7 @@ class ContactSource @Inject constructor(private val context: Context) {
         get() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun read(): List<PhoneContact>? {
+    suspend fun read(): List<PhoneContact>? {
         if (!allowed) return null
         return readAll(context, Phone.CONTENT_URI, COLUMNS, null, ORDER) { cursor ->
             val contacts = ContactCollector()

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No length limit: a longer text is refused as a whole rather than cut to something that looks like a key -->
+<com.silentpulse.messenger.common.widget.QkEditText xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/field"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@null"
+    android:imeOptions="flagNoPersonalizedLearning"
+    android:importantForAutofill="no"
+    android:inputType="textPassword|textNoSuggestions"
+    android:padding="24dp"
+    android:saveEnabled="false"
+    app:textSize="dialog"
+    tools:targetApi="o" />

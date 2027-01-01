@@ -2,6 +2,7 @@ package com.silentpulse.messenger.feature.watchsync.garmin
 
 import com.silentpulse.messenger.feature.watchsync.bolide.FakePhoneData
 import com.silentpulse.messenger.feature.watchsync.source.CalendarEvent
+import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneContact
 import com.silentpulse.messenger.feature.watchsync.source.PhoneNotification
 import kotlinx.coroutines.runBlocking
@@ -41,11 +42,10 @@ class GarminItemsTest {
     fun `past events are left out but all-day ones last the whole local day`() {
         val today = now - now % day
         val reader = GarminItems.calendar(listOf(
-            event("Yesterday", today - day, today, allDay = true),
             event("Today", today, today + day, allDay = true),
             event("Over", now - 2000, now - 1000),
             event("Running", now - 1000, now + 1000)
-        ), now, utc).reader()
+        ), now).reader()
         assertEquals(2, reader.get().toInt())
         assertEquals(today / 1000, reader.int.toLong() and 0xFFFFFFFF)
         reader.int
@@ -59,7 +59,7 @@ class GarminItemsTest {
 
     @Test
     fun `at most forty events`() {
-        val item = GarminItems.calendar(List(50) { event("E$it", now + it, now + 1000 + it) }, now, utc)
+        val item = GarminItems.calendar(List(50) { event("E$it", now + it, now + 1000 + it) }, now)
         assertEquals(40, item.content[0].toInt())
     }
 
@@ -80,10 +80,29 @@ class GarminItemsTest {
 
     @Test
     fun `empty data counts zero and unreadable data has no item`() = runBlocking {
-        val items = GarminItems.read(FakePhoneData(contacts = null), now, utc)
+        val snapshot = GarminItems.read(FakePhoneData(contacts = null), now, utc)
+        val items = snapshot.items
+        assertEquals(setOf(DataKind.CONTACTS), snapshot.notSent)
         assertEquals(listOf(16, 17), items.map { it.kind })
         assertTrue(items.all { it.content.contentEquals(byteArrayOf(0)) })
         assertArrayEquals(byteArrayOf(0, 0), GarminItems.contacts(emptyList()).content)
+    }
+
+    @Test
+    fun `a day after the last one takes no place`() = runBlocking {
+        val honolulu = TimeZone.getTimeZone("Pacific/Honolulu")
+        val jan15 = 1_798_761_600_000 + 14 * day
+        val data = FakePhoneData(events = listOf(event("Later", jan15, jan15 + day, allDay = true)))
+        val noonJan1 = 1_798_761_600_000 + 22 * 3_600_000
+        assertEquals(0, GarminItems.read(data, noonJan1, honolulu).items[1].content[0].toInt())
+    }
+
+    @Test
+    fun `empty items of two kinds are two items`() {
+        val notifications = GarminItems.notifications(emptyList())
+        val calendar = GarminItems.calendar(emptyList(), now)
+        assertArrayEquals(notifications.content, calendar.content)
+        assertFalse(notifications.hash.contentEquals(calendar.hash))
     }
 
     @Test

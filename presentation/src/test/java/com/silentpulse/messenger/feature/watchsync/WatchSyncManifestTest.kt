@@ -7,9 +7,9 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 class WatchSyncManifestTest {
-    private val manifest = generateSequence(File(System.getProperty("user.dir")!!)) { it.parentFile }
+    private val root = generateSequence(File(System.getProperty("user.dir")!!)) { it.parentFile }
         .first { File(it, "settings.gradle").isFile }
-        .let { File(it, "presentation/src/main/AndroidManifest.xml") }
+    private val manifest = File(root, "presentation/src/main/AndroidManifest.xml")
         .let { DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it).documentElement }
 
     private fun find(tag: String, name: String) = manifest.getElementsByTagName(tag)
@@ -26,6 +26,16 @@ class WatchSyncManifestTest {
         assertEquals("android.permission.BIND_COMPANION_DEVICE_SERVICE",
             find("service", ".feature.watchsync.WatchPresenceService").getAttribute("android:permission"))
         assertEquals("false", find("service", ".feature.watchsync.WatchSyncService").getAttribute("android:exported"))
+    }
+
+    @Test
+    fun `the key field hides and keeps nothing and never cuts`() {
+        val field = File(root, "presentation/src/main/res/layout/watch_sync_key_dialog.xml")
+            .let { DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it).documentElement }
+        assertEquals("textPassword|textNoSuggestions", field.getAttribute("android:inputType"))
+        assertEquals("no", field.getAttribute("android:importantForAutofill"))
+        assertEquals("false", field.getAttribute("android:saveEnabled"))
+        assertEquals("", field.getAttribute("android:maxLength"))
     }
 
     @Test

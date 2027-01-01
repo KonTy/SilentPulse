@@ -36,15 +36,17 @@ class CalendarSource @Inject constructor(private val context: Context) {
         get() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun read(fromMs: Long, toMs: Long): List<CalendarEvent>? {
+    suspend fun read(window: CalendarWindow): List<CalendarEvent>? {
         if (!allowed) return null
         val range = Instances.CONTENT_URI.buildUpon()
-            .also { ContentUris.appendId(it, fromMs) }
-            .also { ContentUris.appendId(it, toMs) }
+            .also { ContentUris.appendId(it, window.queryFromMs) }
+            .also { ContentUris.appendId(it, window.queryToMs) }
             .build()
         return readAll(context, range, COLUMNS, WANTED, "${Instances.BEGIN}, ${Instances.EVENT_ID}") { cursor ->
             val events = ArrayList<CalendarEvent>()
-            while (cursor.moveToNext() && events.size < MAX) events += cursor.event()
+            while (cursor.moveToNext() && events.size < MAX) {
+                cursor.event().takeIf(window::holds)?.let { events += it }
+            }
             events
         }
     }
@@ -63,21 +65,42 @@ class CalendarSource @Inject constructor(private val context: Context) {
     }
 }
 
-internal object CalendarDays {
-    /** Midnight in [zone], [days] after the day of [timeMs]. */
-    fun midnight(timeMs: Long, days: Int, zone: TimeZone): Long = Calendar.getInstance(zone).run {
-        timeInMillis = timeMs
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-        add(Calendar.DAY_OF_MONTH, days)
-        timeInMillis
+/**
+ * [days] whole days in [zone], the first being [firstDay] days after today. Timed events follow the
+ * local midnights, all-day events the same dates at midnight UTC.
+ */
+class CalendarWindow(nowMs: Long, firstDay: Int, days: Int, zone: TimeZone) {
+    val fromMs = midnight(nowMs, firstDay, zone)
+    val toMs = midnight(nowMs, firstDay + days, zone)
+    private val utcFrom = utcToday(nowMs, zone) + firstDay * DAY_MS
+    private val utcTo = utcFrom + days * DAY_MS
+
+    /** Wide enough for both kinds of events; [holds] then decides. */
+    val queryFromMs = minOf(fromMs, utcFrom)
+    val queryToMs = maxOf(toMs, utcTo)
+
+    fun holds(event: CalendarEvent): Boolean {
+        val from = if (event.allDay) utcFrom else fromMs
+        val to = if (event.allDay) utcTo else toMs
+        return event.startMs < to && (event.endMs > from || event.startMs >= from)
     }
 
-    /** Midnight UTC of the day it is in [zone], which is how all-day events are stored. */
-    fun utcToday(timeMs: Long, zone: TimeZone): Long {
-        val local = timeMs + zone.getOffset(timeMs)
-        return local - local.mod(86_400_000L)
+    private companion object {
+        const val DAY_MS = 86_400_000L
+
+        fun midnight(timeMs: Long, days: Int, zone: TimeZone): Long = Calendar.getInstance(zone).run {
+            timeInMillis = timeMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_MONTH, days)
+            timeInMillis
+        }
+
+        fun utcToday(timeMs: Long, zone: TimeZone): Long {
+            val local = timeMs + zone.getOffset(timeMs)
+            return local - local.mod(DAY_MS)
+        }
     }
 }

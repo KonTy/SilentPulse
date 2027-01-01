@@ -234,7 +234,8 @@ is read at the moment of a sync, and only what changed is sent.
   background service. Everything it sends is encrypted with the key.
 
 You can leave out apps or hide the text of notifications. Since Android 15 the system may hide one-time codes from
-apps such as SilentPulse, and then they do not reach the watch either.
+apps such as SilentPulse, and then they do not reach the watch either. Do not count on that: once a watch is paired,
+Android may trust SilentPulse with them.
 
 The code is in `feature/watchsync`: `source/` reads the phone, `bolide/` and `garmin/` are the two protocols with their
 Bluetooth parts.

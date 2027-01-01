@@ -202,13 +202,17 @@ class WatchSyncActivity : QkThemedActivity() {
     }
 
     private fun showKeyDialog() {
-        TextInputDialog(this, getString(R.string.watch_sync_garmin_key)) { text ->
-            when {
-                text.isBlank() -> settings.removeGarminKey()
-                !settings.setGarminKey(text) -> showLong(R.string.watch_sync_garmin_key_wrong)
-            }
-            manager.apply()
-        }.show()
+        TextInputDialog(
+            this, getString(R.string.watch_sync_garmin_key), ::saveKey, R.layout.watch_sync_key_dialog
+        ).show()
+    }
+
+    private fun saveKey(text: String) {
+        when {
+            text.isBlank() -> settings.removeGarminKey()
+            !settings.setGarminKey(text) -> showLong(R.string.watch_sync_garmin_key_wrong)
+        }
+        manager.apply()
     }
 
     private fun row(kind: DataKind): PreferenceView = findViewById(when (kind) {
@@ -224,9 +228,9 @@ class WatchSyncActivity : QkThemedActivity() {
     }
 
     private fun toggle(kind: DataKind) {
-        val allowed = allowed(kind)
-        settings.setSends(kind, !allowed || !settings.sends(kind))
-        if (allowed) return
+        val on = !settings.sends(kind)
+        settings.setSends(kind, on)
+        if (!on || allowed(kind)) return
         when (kind) {
             DataKind.NOTIFICATIONS -> askNotificationAccess()
             DataKind.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
@@ -315,9 +319,8 @@ class WatchSyncActivity : QkThemedActivity() {
 
         for (kind in DataKind.values()) {
             val wanted = settings.sends(kind)
-            val allowed = allowed(kind)
-            row(kind).checkbox.isChecked = wanted && allowed
-            row(kind).summary = if (wanted && !allowed) getString(R.string.watch_sync_not_allowed) else null
+            row(kind).checkbox.isChecked = wanted
+            row(kind).summary = if (wanted && !allowed(kind)) getString(R.string.watch_sync_not_allowed) else null
         }
         val sendsNotifications = settings.sends(DataKind.NOTIFICATIONS)
         apps.isVisible = sendsNotifications
@@ -337,12 +340,9 @@ class WatchSyncActivity : QkThemedActivity() {
         }
         val last = settings.bolideLastSync
         val problem = settings.bolideProblem
-        val notSent = settings.bolideNotSent
         return listOfNotNull(
             if (last == 0L) getString(R.string.watch_sync_never) else lastSync(last),
-            notSent.takeIf { it.isNotEmpty() }?.let { kinds ->
-                getString(R.string.watch_sync_not_sent, kinds.joinToString { row(it).title.orEmpty() })
-            },
+            notSent(settings.bolideNotSent),
             when {
                 problem != null -> getString(R.string.watch_sync_last_failed, getString(problem.text))
                 last == 0L && !bolideSync.isPaired -> getString(R.string.watch_sync_not_paired)
@@ -361,8 +361,13 @@ class WatchSyncActivity : QkThemedActivity() {
                 garminServer.state.value == GarminServer.State.WAITING -> getString(R.string.watch_sync_garmin_waiting)
                 else -> null
             },
-            settings.garminLastSync.let { if (it == 0L) getString(R.string.watch_sync_never) else lastSync(it) }
+            settings.garminLastSync.let { if (it == 0L) getString(R.string.watch_sync_never) else lastSync(it) },
+            notSent(settings.garminNotSent)
         ).joinToString("\n")
+    }
+
+    private fun notSent(kinds: Set<DataKind>) = kinds.takeIf { it.isNotEmpty() }?.let {
+        getString(R.string.watch_sync_not_sent, kinds.joinToString { row(it).title.orEmpty() })
     }
 
     private fun lastSync(time: Long) = getString(

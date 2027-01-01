@@ -2,6 +2,7 @@ package com.silentpulse.messenger.feature.watchsync.source
 
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import javax.inject.Inject
+import javax.inject.Singleton
 
 enum class DataKind(val wireName: String) {
     NOTIFICATIONS("notifications"),
@@ -37,13 +38,17 @@ interface PhoneData {
     suspend fun notifications(): List<PhoneNotification>?
 
     /** By start time. */
-    suspend fun calendar(fromMs: Long, toMs: Long): List<CalendarEvent>?
+    suspend fun calendar(window: CalendarWindow): List<CalendarEvent>?
 
     /** Starred first, then by name. */
     suspend fun contacts(): List<PhoneContact>?
 }
 
-/** Leaves out what the user does not send. Empty rather than null, so the watch clears what it had. */
+/**
+ * Leaves out what the user does not send. Empty rather than null, whatever the permissions, so the
+ * watch clears what it had. A source that takes too long counts as unreadable.
+ */
+@Singleton
 class SelectedPhoneData @Inject constructor(
     private val preferences: WatchSyncPreferences,
     private val notificationSource: NotificationSource,
@@ -51,13 +56,24 @@ class SelectedPhoneData @Inject constructor(
     private val contactSource: ContactSource
 ) : PhoneData {
 
+    private companion object {
+        /** A Garmin watch has about 20 seconds for everything. */
+        const val LIMIT_MS = 5_000L
+    }
+
+    private val notificationRead = TimedRead(LIMIT_MS)
+    private val calendarRead = TimedRead(LIMIT_MS)
+    private val contactRead = TimedRead(LIMIT_MS)
+
     override suspend fun notifications() =
         if (!preferences.sends(DataKind.NOTIFICATIONS)) emptyList()
-        else notificationSource.read(preferences.excludedApps, preferences.hideText)
+        else notificationRead.read { notificationSource.read(preferences.excludedApps, preferences.hideText) }
 
-    override suspend fun calendar(fromMs: Long, toMs: Long) =
-        if (!preferences.sends(DataKind.CALENDAR)) emptyList() else calendarSource.read(fromMs, toMs)
+    override suspend fun calendar(window: CalendarWindow) =
+        if (!preferences.sends(DataKind.CALENDAR)) emptyList()
+        else calendarRead.read { calendarSource.read(window) }
 
     override suspend fun contacts() =
-        if (!preferences.sends(DataKind.CONTACTS)) emptyList() else contactSource.read()
+        if (!preferences.sends(DataKind.CONTACTS)) emptyList()
+        else contactRead.read { contactSource.read() }
 }

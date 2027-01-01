@@ -22,6 +22,7 @@ class WatchSyncPreferencesTest {
     fun `only a whole key is accepted and white space does not matter`() {
         assertFalse(preferences.setGarminKey("12 34"))
         assertFalse(preferences.setGarminKey("x".repeat(64)))
+        assertFalse(preferences.setGarminKey(key + "0"))
         assertNull(preferences.garminKey)
         assertTrue(preferences.setGarminKey(" " + key.chunked(8).joinToString(" ") + "\n"))
         assertEquals(32, preferences.garminKey!!.size)

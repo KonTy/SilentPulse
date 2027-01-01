@@ -2,7 +2,7 @@ package com.silentpulse.messenger.feature.watchsync.bolide
 
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
-import com.silentpulse.messenger.feature.watchsync.source.CalendarDays
+import com.silentpulse.messenger.feature.watchsync.source.CalendarWindow
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneData
 import kotlinx.coroutines.withTimeoutOrNull
@@ -27,8 +27,9 @@ internal class LinkClient(
     private val zone: () -> TimeZone = TimeZone::getDefault
 ) {
     private companion object {
-        const val CALENDAR_DAYS_BACK = -1
-        const val CALENDAR_DAYS_AHEAD = 30
+        /** From yesterday to 30 days ahead. */
+        const val CALENDAR_FIRST_DAY = -1
+        const val CALENDAR_DAYS = 32
     }
 
     suspend fun sync(): LinkReport {
@@ -49,16 +50,16 @@ internal class LinkClient(
             }
         }
         channel.send(LinkMessages.syncComplete())
-        answer { message -> (message as? WatchMessage.Ack)?.takeIf { it.of == LinkMessages.SYNC_COMPLETE } }
+        val end = answer { message -> (message as? WatchMessage.Ack)?.takeIf { it.of == LinkMessages.SYNC_COMPLETE } }
+        if (!end.ok) throw SyncException(SyncProblem.WATCH_ERROR, "the watch did not accept the sync")
         return LinkReport(hello.name, sent, notSent)
     }
 
     private suspend fun read(kind: DataKind): LinkSet? = when (kind) {
         DataKind.NOTIFICATIONS -> data.notifications()?.let(LinkMessages::notifications)
         DataKind.CALENDAR -> {
-            val from = CalendarDays.midnight(now(), CALENDAR_DAYS_BACK, zone())
-            val to = CalendarDays.midnight(now(), CALENDAR_DAYS_AHEAD + 1, zone())
-            data.calendar(from, to)?.let { LinkMessages.calendar(it, from, to) }
+            val window = CalendarWindow(now(), CALENDAR_FIRST_DAY, CALENDAR_DAYS, zone())
+            data.calendar(window)?.let { LinkMessages.calendar(it, window.fromMs, window.toMs) }
         }
         DataKind.CONTACTS -> data.contacts()?.let(LinkMessages::contacts)
     }

@@ -15,6 +15,7 @@ import android.os.Build
 import androidx.core.content.IntentCompat
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
+import com.silentpulse.messenger.feature.watchsync.releaseEach
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,7 +23,7 @@ import java.util.UUID
 
 /** One Bluetooth connection to the watch's link service. Android takes one operation at a time, so this does too. */
 @SuppressLint("MissingPermission") // BolideSync checks it first.
-internal class BolideGatt(private val context: Context, private val device: BluetoothDevice) : LinkChannel {
+internal class BolideGatt(private val context: Context, private val device: BluetoothDevice) : BolideLink {
 
     private companion object {
         val SERVICE: UUID = UUID.fromString("0000b001-0000-0000-0000-00a57e401d05")
@@ -98,8 +99,8 @@ internal class BolideGatt(private val context: Context, private val device: Blue
 
     private fun disconnected(status: Int) = SyncException(SyncProblem.INTERRUPTED, "disconnected ($status)")
 
-    /** With [patiently] it waits as long as it takes, at no cost: the Bluetooth chip looks out for the watch. */
-    suspend fun connect(patiently: Boolean) = step(
+    /** The Bluetooth chip looks out for the watch, so waiting costs nothing. */
+    override suspend fun connect(patiently: Boolean) = step(
         Step.CONNECT, if (patiently) Long.MAX_VALUE else CONNECT_MS, SyncProblem.NOT_FOUND
     ) {
         gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -110,8 +111,8 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         gatt != null
     }
 
-    /** Pairs while connected, so that Android pairs over Bluetooth LE. The user confirms it. */
-    suspend fun bond() {
+    /** While connected, so that Android pairs over Bluetooth LE. */
+    override suspend fun bond() {
         if (device.bondState == BluetoothDevice.BOND_BONDED) return
         val bonded = CompletableDeferred<Boolean>()
         val receiver = object : BroadcastReceiver() {
@@ -137,9 +138,8 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         }
     }
 
-    /** Prepares the link for [send] and [receive]. */
     @Suppress("DEPRECATION") // The replacements need Android 13.
-    suspend fun open() {
+    override suspend fun open() {
         val gatt = checkNotNull(gatt)
         gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         step(Step.MTU) { gatt.requestMtu(WANTED_MTU) }
@@ -173,9 +173,8 @@ internal class BolideGatt(private val context: Context, private val device: Blue
 
     override suspend fun receive(): ByteArray = incoming.receive()
 
-    fun close() {
-        gatt?.disconnect()
-        gatt?.close()
+    override fun close() {
+        releaseEach({ gatt?.disconnect() }, { gatt?.close() })
         gatt = null
     }
 

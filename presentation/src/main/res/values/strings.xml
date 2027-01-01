@@ -792,14 +792,14 @@
     <string name="watch_sync_garmin_key">Watch key</string>
     <string name="watch_sync_garmin_key_hint">Paste the key that belongs to the watch app</string>
     <string name="watch_sync_garmin_key_saved">Saved. Tap to replace or delete it.</string>
-    <string name="watch_sync_garmin_key_wrong">That is not a watch key. It has 64 characters: 0 to 9 and a to f.</string>
+    <string name="watch_sync_garmin_key_wrong">That is not a watch key. A key has 64 characters, 0 to 9 and a to f.</string>
     <string name="watch_sync_garmin_waiting">Waiting for the watch</string>
     <string name="watch_sync_garmin_unavailable">This phone could not start the sync. Switch Bluetooth off and on, then try again.</string>
     <string name="watch_sync_send">What to send</string>
     <string name="watch_sync_notifications">Notifications</string>
     <string name="watch_sync_calendar">Calendar</string>
     <string name="watch_sync_contacts">Contacts</string>
-    <string name="watch_sync_not_allowed">Not allowed yet. Tap to allow.</string>
+    <string name="watch_sync_not_allowed">SilentPulse may not read this, so the watch keeps what it has. Turn this off to clear it, and on again to allow it.</string>
     <string name="watch_sync_apps">Apps</string>
     <string name="watch_sync_apps_all">Notifications of all apps</string>
     <plurals name="watch_sync_apps_excluded">

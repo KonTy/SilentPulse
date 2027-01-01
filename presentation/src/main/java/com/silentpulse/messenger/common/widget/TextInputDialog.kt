@@ -21,13 +21,16 @@ package com.silentpulse.messenger.common.widget
 import android.app.Activity
 import android.content.DialogInterface
 import android.view.LayoutInflater
+import androidx.annotation.LayoutRes
 import androidx.appcompat.app.AlertDialog
 import com.silentpulse.messenger.R
 import com.silentpulse.messenger.common.widget.QkEditText
 
-class TextInputDialog(context: Activity, hint: String, listener: (String) -> Unit) : AlertDialog(context) {
+class TextInputDialog(
+    context: Activity, hint: String, listener: (String) -> Unit, @LayoutRes layoutRes: Int = R.layout.text_input_dialog
+) : AlertDialog(context) {
 
-    private val layout = LayoutInflater.from(context).inflate(R.layout.text_input_dialog, null)
+    private val layout = LayoutInflater.from(context).inflate(layoutRes, null)
     private val field: QkEditText = layout.findViewById(R.id.field)
 
     init {

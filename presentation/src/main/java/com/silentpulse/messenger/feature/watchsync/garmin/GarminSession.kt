@@ -8,17 +8,19 @@ interface DeliveredItems {
 }
 
 /**
- * What the phone answers to the Garmin app's requests, without the Bluetooth.
- * [items] reads the phone's data; it is asked once per message.
+ * What the phone answers to one connected Garmin app, without the Bluetooth.
+ * After each message it waits for [offer] before it has a [reply].
  */
 internal class GarminSession(
     key: ByteArray,
     private val delivered: DeliveredItems,
-    private val now: () -> Long = System::currentTimeMillis,
-    private val items: suspend () -> List<GarminItem>
+    private val now: () -> Long = System::currentTimeMillis
 ) {
-    private companion object {
-        const val PART = 18
+    companion object {
+        private const val PART = 18
+
+        fun isFetch(frame: ByteArray) = frame.size >= 2 && frame.u16(0) == GarminProtocol.FETCH
+        fun startsMessage(frame: ByteArray) = frame.size >= 2 && frame.u16(0) == 0
     }
 
     private val protocol = GarminProtocol(key)
@@ -32,25 +34,31 @@ internal class GarminSession(
     var reply = ByteArray(0)
         private set
 
-    /** True once the watch sent its message and holds everything. */
-    val isComplete get() = reply.isNotEmpty() && item == null
+    private var completed = false
 
-    /** Throws [GarminProtocolException] when the watch has to be refused. */
-    suspend fun write(frame: ByteArray) {
+    /** True once per message: the watch holds everything that was offered. */
+    fun takeCompletion(): Boolean = completed.also { completed = false }
+
+    /** True when a whole message arrived. Throws [GarminProtocolException] when the watch has to be refused. */
+    fun write(frame: ByteArray): Boolean {
         if (frame.size < 3) throw GarminProtocolException("frame too short")
         when (frame.u16(0)) {
             GarminProtocol.FETCH -> fetch(frame)
             GarminProtocol.DELIVERED -> confirm(frame)
             else -> {
-                if (frame.u16(0) == 0) startOver()
-                protocol.add(frame)?.let { message ->
-                    if (message.holdsNothing) delivered.forgetDelivered()
-                    session = message.session
-                    offered = items()
-                    offerNext()
-                }
+                if (startsMessage(frame)) startOver()
+                val message = protocol.add(frame) ?: return false
+                if (message.holdsNothing) delivered.forgetDelivered()
+                session = message.session
+                return true
             }
         }
+        return false
+    }
+
+    fun offer(items: List<GarminItem>) {
+        offered = items
+        offerNext()
     }
 
     /** The next piece of the item being fetched: offset, then up to 18 bytes. Null when all is sent. */
@@ -65,6 +73,7 @@ internal class GarminSession(
         item = null
         sealed = ByteArray(0)
         sent = 0
+        completed = false
     }
 
     private fun offerNext() {
@@ -72,6 +81,7 @@ internal class GarminSession(
         sealed = item?.let(protocol::seal) ?: ByteArray(0)
         sent = sealed.size
         reply = protocol.reply(session, item, now())
+        completed = item == null
     }
 
     private fun fetch(frame: ByteArray) {

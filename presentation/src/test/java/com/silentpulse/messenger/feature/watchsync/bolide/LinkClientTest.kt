@@ -19,7 +19,7 @@ class LinkClientTest {
     private val now = 1_798_796_672_927
     private val data = FakePhoneData(
         notifications = listOf(PhoneNotification("n1", "Chat", "אן", "שלום 😀 \"hi\"\n", now, false)),
-        events = listOf(CalendarEvent("7/1", "Standup", 1, 2, false, "Room", "")),
+        events = listOf(CalendarEvent("7/1", "Standup", now, now + 1, false, "Room", "")),
         contacts = listOf(PhoneContact("Ann", listOf("+49 170", "112")))
     )
     private val watch = Watch()
@@ -138,6 +138,12 @@ class LinkClientTest {
     }
 
     @Test
+    fun `a refused end is not a success`() {
+        watch.acceptsEnd = false
+        assertEquals(SyncProblem.WATCH_ERROR, problem { sync() })
+    }
+
+    @Test
     fun `another version ends the sync`() {
         watch.version = 2
         assertEquals(SyncProblem.OTHER_VERSION, problem { sync() })
@@ -165,6 +171,7 @@ class LinkClientTest {
         val sizes = HashMap<String, MutableList<Int>>()
         var version = 1
         var silent = false
+        var acceptsEnd = true
         var refuses: String? = null
         var chatter: String? = null
         var breakAfter = Int.MAX_VALUE
@@ -188,7 +195,7 @@ class LinkClientTest {
                     "type" to "hello_ack", "v" to version, "name" to "Test watch", "battery" to 80, "extra" to null,
                     "digests" to stored.mapValues { it.value.first }
                 ))
-                "sync_complete" -> answer(mapOf("type" to "ack", "of" to type, "digest" to "", "ok" to true))
+                "sync_complete" -> answer(mapOf("type" to "ack", "of" to type, "digest" to "", "ok" to acceptsEnd))
                 else -> store(type, fields, message.size)
             }
         }

@@ -1,9 +1,16 @@
 package com.silentpulse.messenger.feature.watchsync.source
 
 import android.app.Notification
+import android.content.Context
+import com.silentpulse.messenger.feature.watchsync.MemoryPreferences
+import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
 
 class PhoneDataTest {
     private fun notification(
@@ -94,20 +101,73 @@ class PhoneDataTest {
         assertEquals(ContactCollector.MAX, collector.toList().size)
     }
 
+    private fun holds(window: CalendarWindow, start: Long, end: Long, allDay: Boolean) =
+        window.holds(CalendarEvent("1", "", start, end, allDay, "", ""))
+
     @Test
-    fun `days follow the clock across daylight saving`() {
-        val berlin = TimeZone.getTimeZone("Europe/Berlin")
-        val noon = 1_774_692_000_000 // 28 March 2026, 11:00; the clocks go forward that night
-        val day = CalendarDays.midnight(noon, 1, berlin)
-        assertEquals(23 * 3_600_000L, CalendarDays.midnight(noon, 2, berlin) - day)
+    fun `all-day events follow their dates and timed ones the local clock`() {
+        for (name in listOf("Pacific/Honolulu", "Pacific/Kiritimati", "UTC", "Asia/Kolkata", "America/New_York")) {
+            val zone = TimeZone.getTimeZone(name)
+            val jan1 = 1_798_761_600_000 // 1 January 2027, 00:00 UTC
+            val localJan1 = jan1 - zone.getOffset(jan1)
+            for (now in listOf(localJan1, localJan1 + day - 1)) {
+                val window = CalendarWindow(now, 0, 14, zone)
+                fun allDay(date: Int) = holds(window, jan1 + (date - 1) * day, jan1 + date * day, true)
+                assertEquals(name, listOf(false, true, true, false), listOf(0, 1, 14, 15).map(::allDay))
+                fun hour(start: Long) = holds(window, localJan1 + start, localJan1 + start + 3_600_000, false)
+                assertEquals(name, listOf(false, true, true, false),
+                    listOf(-3_600_000, 0, 14 * day - 1, 14 * day).map(::hour))
+                assertTrue(window.queryFromMs <= minOf(jan1, localJan1))
+                assertTrue(window.queryToMs >= maxOf(jan1, localJan1) + 14 * day)
+            }
+        }
     }
 
     @Test
-    fun `today in UTC terms is the local day`() {
-        val lateInNewYork = 1_774_749_600_000 // 29 March 2026, 02:00 UTC, still the 28th in New York
-        val utc = TimeZone.getTimeZone("UTC")
-        val midnight29 = CalendarDays.midnight(lateInNewYork, 0, utc)
-        assertEquals(midnight29, CalendarDays.utcToday(lateInNewYork, utc))
-        assertEquals(midnight29 - 86_400_000, CalendarDays.utcToday(lateInNewYork, TimeZone.getTimeZone("America/New_York")))
+    fun `a window across daylight saving keeps whole days`() {
+        val noon = 1_774_692_000_000 // 28 March 2026, 11:00 in Berlin; the clocks go forward that night
+        val window = CalendarWindow(noon, 0, 2, TimeZone.getTimeZone("Europe/Berlin"))
+        assertEquals(47 * 3_600_000L, window.toMs - window.fromMs)
+        val march30 = 1_774_828_800_000
+        assertTrue(holds(window, march30 - day, march30, true))
+        assertFalse(holds(window, march30, march30 + day, true))
     }
+
+    @Test
+    fun `an event without length counts at its moment`() {
+        val window = CalendarWindow(1_798_761_600_000, 0, 1, TimeZone.getTimeZone("UTC"))
+        assertTrue(holds(window, window.fromMs, window.fromMs, false))
+        assertFalse(holds(window, window.toMs, window.toMs, false))
+    }
+
+    @Test
+    fun `what is switched off is empty even without permission`() = runBlocking {
+        val preferences = WatchSyncPreferences(MemoryPreferences())
+        val context = mock(Context::class.java)
+        val calendar = mock(CalendarSource::class.java)
+        val window = CalendarWindow(0, 0, 1, TimeZone.getTimeZone("UTC"))
+        `when`(calendar.read(window)).thenReturn(null)
+        val data = SelectedPhoneData(preferences, NotificationSource(context), calendar, ContactSource(context))
+        preferences.setSends(DataKind.CALENDAR, true)
+        assertNull(data.calendar(window))
+        preferences.setSends(DataKind.CALENDAR, false)
+        assertEquals(emptyList<CalendarEvent>(), data.calendar(window))
+        assertEquals(emptyList<PhoneNotification>(), data.notifications())
+        assertEquals(emptyList<PhoneContact>(), data.contacts())
+    }
+
+    @Test
+    fun `a stuck source is given up and can be read again once it is free`() = runBlocking {
+        val timed = TimedRead(100)
+        val stuck = CountDownLatch(1)
+        assertNull(timed.read { stuck.await(); "late" })
+        var asked = false
+        assertNull(timed.read { asked = true; "second" })
+        assertFalse(asked)
+        stuck.countDown()
+        assertEquals("third", timed.read { "third" })
+        assertNull(timed.read<String> { throw IllegalStateException() })
+    }
+
+    private val day = 86_400_000L
 }

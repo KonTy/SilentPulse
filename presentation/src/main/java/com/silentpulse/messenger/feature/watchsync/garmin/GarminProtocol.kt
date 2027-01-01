@@ -119,7 +119,7 @@ internal class GarminProtocol(private val key: ByteArray) {
      * content, so an interrupted transfer can go on in a later sync.
      */
     fun seal(item: GarminItem): ByteArray {
-        val head = byteArrayOf('M'.code.toByte(), 'C'.code.toByte(), 2, item.kind.toByte()) + littleEndian(ITEM_ID, 2)
+        val head = byteArrayOf('M'.code.toByte(), 'C'.code.toByte(), 2, item.kind.toByte()) + littleEndian(GARMIN_ITEM_ID, 2)
         val iv = hmac("IV".toByteArray() + head + item.content).copyOf(BLOCK)
         val body = cipher(Cipher.ENCRYPT_MODE, iv).doFinal(item.content)
         val signed = head + littleEndian(body.size.toLong(), 2) + iv + body
@@ -145,4 +145,4 @@ internal class GarminProtocol(private val key: ByteArray) {
 }
 
 /** SilentPulse sends one item of each kind, always with this id. */
-private const val ITEM_ID = 0L
+internal const val GARMIN_ITEM_ID = 0L

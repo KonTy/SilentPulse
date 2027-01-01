@@ -19,7 +19,7 @@ class NotificationSource @Inject constructor(private val context: Context) {
 
     private companion object {
         /** Android connects the listener shortly after it starts the process. */
-        const val LISTENER_WAIT_MS = 5_000L
+        const val LISTENER_WAIT_MS = 3_000L
         const val LOWEST_AUDIBLE = Notification.PRIORITY_DEFAULT
     }
 
@@ -40,6 +40,14 @@ class NotificationSource @Inject constructor(private val context: Context) {
         return NotificationSelection.select(
             active.mapNotNull { it.describe(ranking) }, excludedApps, hideText
         ) { app -> labels.getOrPut(app) { label(app) } }
+    }
+
+    /** The apps that show a notification right now. */
+    fun activeApps(): Set<String> = try {
+        SilentPulseNotificationListener.connected.value?.activeNotifications.orEmpty()
+            .mapTo(HashSet()) { it.packageName }
+    } catch (_: RuntimeException) {
+        emptySet()
     }
 
     private fun StatusBarNotification.describe(ranking: RankingMap?): ActiveNotification? {
@@ -71,7 +79,7 @@ class NotificationSource @Inject constructor(private val context: Context) {
         }
     }
 
-    private fun label(app: String): String = try {
+    fun label(app: String): String = try {
         context.packageManager.run { getApplicationLabel(getApplicationInfo(app, 0)).toString() }
     } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
         app

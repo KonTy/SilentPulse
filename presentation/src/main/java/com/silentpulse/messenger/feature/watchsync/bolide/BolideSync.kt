@@ -1,26 +1,29 @@
 package com.silentpulse.messenger.feature.watchsync.bolide
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.os.SystemClock
 import com.silentpulse.messenger.feature.watchsync.BluetoothAccess
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
-import com.silentpulse.messenger.feature.watchsync.SyncWakeLock
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
+import com.silentpulse.messenger.feature.watchsync.releaseEach
+import com.silentpulse.messenger.feature.watchsync.source.PhoneData
 import com.silentpulse.messenger.feature.watchsync.source.SelectedPhoneData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
@@ -28,12 +31,16 @@ import javax.inject.Singleton
 
 /** Runs syncs with the BolideOS watch, one at a time. */
 @Singleton
-class BolideSync @Inject constructor(
-    private val context: Context,
+class BolideSync internal constructor(
     private val preferences: WatchSyncPreferences,
-    private val bluetooth: BluetoothAccess,
-    private val data: SelectedPhoneData
+    private val data: PhoneData,
+    private val radio: BolideRadio,
+    private val elapsed: () -> Long
 ) {
+    @Inject constructor(
+        context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess, data: SelectedPhoneData
+    ) : this(preferences, data, AndroidBolideRadio(context, bluetooth, preferences), SystemClock::elapsedRealtime)
+
     enum class State { IDLE, WAITING, CONNECTING, SYNCING }
 
     enum class Trigger {
@@ -58,7 +65,13 @@ class BolideSync @Inject constructor(
     private val _finished = MutableSharedFlow<SyncProblem?>(
         extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    private var job: Job? = null
+    private class Attempt(@Volatile var isWaiting: Boolean) {
+        lateinit var job: Job
+    }
+
+    /** One connection at a time: the next starts only after the last has closed. */
+    private val radioInUse = Mutex()
+    private var current: Attempt? = null
     @Volatile private var syncedAt: Long? = null
 
     val state: StateFlow<State> = _state
@@ -66,53 +79,55 @@ class BolideSync @Inject constructor(
     /** After every sync: what went wrong, or null. */
     val finished: SharedFlow<SyncProblem?> = _finished
 
-    val isPaired: Boolean
-        @SuppressLint("MissingPermission")
-        get() = bluetooth.canConnect && device()?.bondState == BluetoothDevice.BOND_BONDED
+    val isPaired: Boolean get() = radio.isPaired
 
     /** Does nothing while a sync runs. Waiting for the watch gives way to a sync that can start now. */
     @Synchronized
     fun start(trigger: Trigger) {
-        val recent = syncedAt?.let { SystemClock.elapsedRealtime() - it < SEEN_AGAIN_MS } == true
+        val recent = syncedAt?.let { elapsed() - it < SEEN_AGAIN_MS } == true
         if (trigger == Trigger.APPEARED && recent) return
-        if (job?.isActive == true) {
-            if (_state.value != State.WAITING || trigger == Trigger.WAIT) return
-            job?.cancel()
+        current?.takeIf { it.job.isActive }?.let { running ->
+            if (!running.isWaiting || trigger == Trigger.WAIT) return
+            running.job.cancel()
         }
-        _state.value = if (trigger == Trigger.WAIT) State.WAITING else State.CONNECTING
-        job = scope.launch { run(trigger) }
+        val attempt = Attempt(isWaiting = trigger == Trigger.WAIT)
+        current = attempt
+        attempt.job = scope.launch { radioInUse.withLock { run(trigger, attempt) } }
     }
 
     @Synchronized
     fun stop() {
-        job?.cancel()
-        job = null
-        _state.value = State.IDLE
+        current?.job?.cancel()
+        current = null
     }
 
-    private suspend fun run(trigger: Trigger) {
-        val problem = try {
-            val report = syncWithRetries(trigger)
-            syncedAt = SystemClock.elapsedRealtime()
+    private suspend fun run(trigger: Trigger, attempt: Attempt) {
+        var problem: SyncProblem? = null
+        try {
+            _state.value = if (trigger == Trigger.WAIT) State.WAITING else State.CONNECTING
+            val report = syncWithRetries(trigger, attempt)
+            currentCoroutineContext().ensureActive()
+            syncedAt = elapsed()
             preferences.bolideSynced(System.currentTimeMillis(), report.notSent)
-            null
         } catch (e: SyncException) {
+            currentCoroutineContext().ensureActive() // A cancelled attempt has nothing to report.
             Timber.w("watch sync: ${e.problem} ${e.message}")
             preferences.bolideFailed(e.problem)
-            e.problem
+            problem = e.problem
+        } finally {
+            _state.value = State.IDLE
         }
-        _state.value = State.IDLE
         _finished.tryEmit(problem)
     }
 
-    private suspend fun syncWithRetries(trigger: Trigger): LinkReport {
+    private suspend fun syncWithRetries(trigger: Trigger, attempt: Attempt): LinkReport {
         var patiently = trigger == Trigger.WAIT
-        for (attempt in 1..ATTEMPTS) {
+        for (count in 1..ATTEMPTS) {
             try {
-                return sync(trigger, patiently)
+                return sync(trigger, patiently, attempt)
             } catch (e: SyncException) {
                 val passing = e.problem == SyncProblem.INTERRUPTED || e.problem == SyncProblem.NO_SYNC_SERVICE
-                if (!passing || attempt == ATTEMPTS) throw e
+                if (!passing || count == ATTEMPTS) throw e
             }
             patiently = false
             delay(RETRY_MS)
@@ -120,21 +135,15 @@ class BolideSync @Inject constructor(
         error("unreachable")
     }
 
-    @SuppressLint("MissingPermission")
-    private suspend fun sync(trigger: Trigger, patiently: Boolean): LinkReport {
-        if (!bluetooth.canConnect) throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")
-        if (!bluetooth.isOn) throw SyncException(SyncProblem.BLUETOOTH_OFF, "Bluetooth is off")
-        val device = device() ?: throw SyncException(SyncProblem.NOT_PAIRED, "no watch chosen")
+    private suspend fun sync(trigger: Trigger, patiently: Boolean, attempt: Attempt): LinkReport {
+        val link = radio.link()
         val byUser = trigger == Trigger.USER
-        if (!byUser && device.bondState != BluetoothDevice.BOND_BONDED) {
-            throw SyncException(SyncProblem.NOT_PAIRED, "not paired")
-        }
-        val link = BolideGatt(context, device)
-        val wakeLock = SyncWakeLock(context, "watch-sync")
+        if (!byUser && !isPaired) throw SyncException(SyncProblem.NOT_PAIRED, "not paired")
+        var awake = if (patiently) null else radio.keepAwake(SESSION_MS)
         try {
-            if (!patiently) wakeLock.hold(SESSION_MS)
             link.connect(patiently)
-            wakeLock.hold(SESSION_MS)
+            attempt.isWaiting = false
+            if (awake == null) awake = radio.keepAwake(SESSION_MS)
             _state.value = State.SYNCING
             return withTimeoutOrNull(SESSION_MS) {
                 if (byUser) link.bond()
@@ -144,10 +153,7 @@ class BolideSync @Inject constructor(
         } catch (e: SecurityException) { // The permission was just taken away.
             throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")
         } finally {
-            link.close()
-            wakeLock.release()
+            releaseEach({ link.close() }, { awake?.close() })
         }
     }
-
-    private fun device(): BluetoothDevice? = preferences.watch?.let { bluetooth.adapter?.getRemoteDevice(it.address) }
 }
