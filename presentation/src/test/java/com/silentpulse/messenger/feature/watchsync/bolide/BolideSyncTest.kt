@@ -77,6 +77,19 @@ class BolideSyncTest {
     }
 
     @Test
+    fun `a sync with a former watch reports nothing`() {
+        val gate = CompletableDeferred<Unit>()
+        links += Link("one", gate = gate)
+        sync.start(BolideSync.Trigger.USER)
+        eventually("connecting") { log.isNotEmpty() }
+        preferences.watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "Other")
+        gate.complete(Unit)
+        eventually("done") { "one close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(0L, preferences.bolideLastSync)
+        assertNull(preferences.bolideProblem)
+    }
+
+    @Test
     fun `a refused end is a problem, not a sync`() {
         links += Link("one", acceptsEnd = false)
         sync.start(BolideSync.Trigger.USER)

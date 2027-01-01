@@ -3,6 +3,7 @@ package com.silentpulse.messenger.feature.watchsync
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.concurrent.thread
 
 class WatchSyncPreferencesTest {
     private val memory = MemoryPreferences()
@@ -30,35 +31,91 @@ class WatchSyncPreferencesTest {
 
     @Test
     fun `another key forgets what the former watch app held`() {
-        preferences.markDelivered("16-aaaaaaaa")
+        preferences.setGarminKey("0".repeat(64))
+        val former = preferences.garminPairing!!
+        former.markDelivered("16-aaaaaaaa")
+        former.synced(5, setOf(DataKind.CALENDAR))
         preferences.setGarminKey(key)
-        assertFalse(preferences.isDelivered("16-aaaaaaaa"))
+        assertFalse(preferences.garminPairing!!.isDelivered("16-aaaaaaaa"))
+        assertEquals(0L, preferences.garminLastSync)
+        assertTrue(preferences.garminNotSent.isEmpty())
+    }
+
+    @Test
+    fun `a former key cannot report any more, even when it is set again`() {
+        preferences.setGarminKey(key)
+        val former = preferences.garminPairing!!
+        preferences.setGarminKey("0".repeat(64))
+        preferences.setGarminKey(key)
+        val current = preferences.garminPairing!!
+        current.markDelivered("17-bbbbbbbb")
+        former.markDelivered("16-aaaaaaaa")
+        former.forgetDelivered()
+        former.synced(5, emptySet())
+        assertFalse(current.isDelivered("16-aaaaaaaa"))
+        assertTrue(current.isDelivered("17-bbbbbbbb"))
+        assertFalse(former.isDelivered("17-bbbbbbbb"))
+        assertEquals(0L, preferences.garminLastSync)
+        preferences.removeGarminKey()
+        assertNull(preferences.garminPairing)
+        current.markDelivered("17-bbbbbbbb")
+        assertFalse("garmin_delivered" in memory)
+    }
+
+    @Test
+    fun `a former watch cannot report any more, but a new name keeps the watch`() {
+        val watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "Watch")
+        preferences.watch = watch
+        val former = preferences.bolidePairing
+        preferences.watch = watch.copy(name = "Mine")
+        former.synced(5, emptySet())
+        assertEquals(5L, preferences.bolideLastSync)
+        preferences.watch = null
+        preferences.watch = watch
+        former.synced(6, emptySet())
+        former.failed(SyncProblem.NOT_FOUND)
+        assertEquals(0L, preferences.bolideLastSync)
+        assertNull(preferences.bolideProblem)
+    }
+
+    @Test
+    fun `a key change waits for a receipt being written`() {
+        repeat(200) {
+            preferences.setGarminKey(key)
+            val former = preferences.garminPairing!!
+            val receipt = thread { former.markDelivered("16-aaaaaaaa") }
+            preferences.setGarminKey("0".repeat(64))
+            receipt.join()
+            assertFalse(preferences.garminPairing!!.isDelivered("16-aaaaaaaa"))
+        }
     }
 
     @Test
     fun `a delivered item replaces the one of its kind only`() {
-        preferences.markDelivered("16-aaaaaaaa")
-        preferences.markDelivered("17-bbbbbbbb")
-        preferences.markDelivered("16-cccccccc")
-        assertFalse(preferences.isDelivered("16-aaaaaaaa"))
-        assertTrue(preferences.isDelivered("16-cccccccc"))
-        assertTrue(preferences.isDelivered("17-bbbbbbbb"))
+        preferences.setGarminKey(key)
+        val pairing = preferences.garminPairing!!
+        pairing.markDelivered("16-aaaaaaaa")
+        pairing.markDelivered("17-bbbbbbbb")
+        pairing.markDelivered("16-cccccccc")
+        assertFalse(pairing.isDelivered("16-aaaaaaaa"))
+        assertTrue(pairing.isDelivered("16-cccccccc"))
+        assertTrue(pairing.isDelivered("17-bbbbbbbb"))
     }
 
     @Test
     fun `a success clears the problem and a problem keeps the last success`() {
-        preferences.bolideFailed(SyncProblem.NOT_FOUND)
-        preferences.bolideSynced(5, setOf(DataKind.CALENDAR))
+        preferences.bolidePairing.failed(SyncProblem.NOT_FOUND)
+        preferences.bolidePairing.synced(5, setOf(DataKind.CALENDAR))
         assertNull(preferences.bolideProblem)
         assertEquals(setOf(DataKind.CALENDAR), preferences.bolideNotSent)
-        preferences.bolideFailed(SyncProblem.INTERRUPTED)
+        preferences.bolidePairing.failed(SyncProblem.INTERRUPTED)
         assertEquals(5L, preferences.bolideLastSync)
         assertEquals(SyncProblem.INTERRUPTED, preferences.bolideProblem)
     }
 
     @Test
     fun `another watch starts without the results of the former`() {
-        preferences.bolideSynced(5, setOf(DataKind.CALENDAR))
+        preferences.bolidePairing.synced(5, setOf(DataKind.CALENDAR))
         preferences.watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "Watch")
         assertEquals(0L, preferences.bolideLastSync)
         assertTrue(preferences.bolideNotSent.isEmpty())

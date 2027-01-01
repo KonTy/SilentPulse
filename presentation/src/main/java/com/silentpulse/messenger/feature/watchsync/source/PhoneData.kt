@@ -1,8 +1,10 @@
 package com.silentpulse.messenger.feature.watchsync.source
 
+import android.content.Context
+import android.os.SystemClock
+import com.silentpulse.messenger.feature.watchsync.SyncWakeLock
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import javax.inject.Inject
-import javax.inject.Singleton
 
 enum class DataKind(val wireName: String) {
     NOTIFICATIONS("notifications"),
@@ -40,40 +42,67 @@ interface PhoneData {
     /** By start time. */
     suspend fun calendar(window: CalendarWindow): List<CalendarEvent>?
 
-    /** Starred first, then by name. */
-    suspend fun contacts(): List<PhoneContact>?
+    /** Starred first, then by name. Stops once [more] returns false for a name and number. */
+    suspend fun contacts(more: (String, String) -> Boolean = { _, _ -> true }): List<PhoneContact>?
 }
 
 /**
  * Leaves out what the user does not send. Empty rather than null, whatever the permissions, so the
  * watch clears what it had. A source that takes too long counts as unreadable.
  */
-@Singleton
-class SelectedPhoneData @Inject constructor(
+class SelectedPhoneData internal constructor(
     private val preferences: WatchSyncPreferences,
     private val notificationSource: NotificationSource,
     private val calendarSource: CalendarSource,
-    private val contactSource: ContactSource
+    private val contactSource: ContactSource,
+    limits: Limits,
+    keepAwake: () -> AutoCloseable,
+    elapsed: () -> Long
 ) : PhoneData {
 
-    private companion object {
-        /** A Garmin watch has about 20 seconds for everything. */
-        const val LIMIT_MS = 5_000L
+    /** How long a sync waits for one source, and how long it may use a read that an earlier one did not wait for. */
+    enum class Limits(val readMs: Long, val keepMs: Long) {
+        /** Two slow sources stay below the 2 silent minutes after which the watch switches its Bluetooth off. */
+        BOLIDE(45_000, 0),
+        /** The watch has about 20 seconds for everything, and often comes only once an hour. */
+        GARMIN(5_000, 65 * 60_000)
     }
 
-    private val notificationRead = TimedRead(LIMIT_MS)
-    private val calendarRead = TimedRead(LIMIT_MS)
-    private val contactRead = TimedRead(LIMIT_MS)
+    class Factory @Inject constructor(
+        private val context: Context,
+        private val preferences: WatchSyncPreferences,
+        private val notificationSource: NotificationSource,
+        private val calendarSource: CalendarSource,
+        private val contactSource: ContactSource
+    ) {
+        fun create(limits: Limits): PhoneData = SelectedPhoneData(
+            preferences, notificationSource, calendarSource, contactSource, limits,
+            keepAwake = { SyncWakeLock(context, "watch-read").also { it.hold(AWAKE_MS) } },
+            elapsed = SystemClock::elapsedRealtime
+        )
+    }
 
-    override suspend fun notifications() =
-        if (!preferences.sends(DataKind.NOTIFICATIONS)) emptyList()
-        else notificationRead.read { notificationSource.read(preferences.excludedApps, preferences.hideText) }
+    private companion object {
+        const val AWAKE_MS = 60_000L
+    }
+
+    // What is shown changes by the minute, so an old answer is of no use
+    private val notificationRead = TimedRead<List<PhoneNotification>>(limits.readMs, 0, keepAwake, elapsed)
+    private val calendarRead = TimedRead<List<CalendarEvent>>(limits.readMs, limits.keepMs, keepAwake, elapsed)
+    private val contactRead = TimedRead<List<PhoneContact>>(limits.readMs, limits.keepMs, keepAwake, elapsed)
+
+    override suspend fun notifications(): List<PhoneNotification>? {
+        if (!preferences.sends(DataKind.NOTIFICATIONS)) return emptyList()
+        val excluded = preferences.excludedApps
+        val hideText = preferences.hideText
+        return notificationRead.read(excluded to hideText) { notificationSource.read(excluded, hideText) }
+    }
 
     override suspend fun calendar(window: CalendarWindow) =
         if (!preferences.sends(DataKind.CALENDAR)) emptyList()
-        else calendarRead.read { calendarSource.read(window) }
+        else calendarRead.read(window.fromMs to window.toMs) { calendarSource.read(window) }
 
-    override suspend fun contacts() =
+    override suspend fun contacts(more: (String, String) -> Boolean) =
         if (!preferences.sends(DataKind.CONTACTS)) emptyList()
-        else contactRead.read { contactSource.read() }
+        else contactRead.read(Unit) { contactSource.read(more) }
 }

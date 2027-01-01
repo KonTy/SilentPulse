@@ -37,6 +37,8 @@ internal class GarminHost(
         var sending: Job? = null
         var waitingRead: Read? = null
         var notSent = emptySet<DataKind>()
+        /** Told to disconnect, and refused everything until it has. */
+        var dropped = false
 
         fun end() {
             reading?.cancel()
@@ -90,15 +92,13 @@ internal class GarminHost(
 
     override fun onConnectionChanged(peer: String) = post { forget(peer) }
 
-    override fun onWrite(peer: String, requestId: Int?, frame: ByteArray?) = request(peer, requestId) {
-        val connection = connection(peer)
+    override fun onWrite(peer: String, requestId: Int?, frame: ByteArray?) = request(peer, requestId) { connection ->
         val accepted = frame != null && write(connection, frame)
         if (requestId != null) radio.respond(peer, requestId, if (accepted) ByteArray(0) else null)
         if (accepted && connection.sending == null) sendPart(connection)
     }
 
-    override fun onRead(peer: String, requestId: Int, offset: Int) = request(peer, requestId) {
-        val connection = connection(peer)
+    override fun onRead(peer: String, requestId: Int, offset: Int) = request(peer, requestId) { connection ->
         val read = Read(requestId, offset)
         // An empty answer would make the watch send its message again
         if (connection.reading == null) answer(connection, read)
@@ -106,8 +106,8 @@ internal class GarminHost(
         else radio.respond(peer, requestId, null)
     }
 
-    override fun onSubscribe(peer: String, requestId: Int?, on: Boolean) = request(peer, requestId) {
-        connection(peer).subscribed = on
+    override fun onSubscribe(peer: String, requestId: Int?, on: Boolean) = request(peer, requestId) { connection ->
+        connection.subscribed = on
         if (requestId != null) radio.respond(peer, requestId, ByteArray(0))
     }
 
@@ -116,7 +116,7 @@ internal class GarminHost(
         val sending = connection.sending ?: return@post
         sending.cancel()
         connection.sending = null
-        if (ok) sendPart(connection)
+        if (ok) sendPart(connection) else drop(connection)
     }
 
     /** False when the request has to be refused. */
@@ -170,15 +170,20 @@ internal class GarminHost(
         if (!connection.subscribed) return
         val part = connection.session.nextPart() ?: return
         connection.sending = after(limits.sendMs) { timer ->
-            if (connection.sending === timer) forget(connection.peer)
+            if (connection.sending === timer) drop(connection)
         }
-        if (!radio.notify(connection.peer, part)) {
-            connection.sending?.cancel()
-            connection.sending = null
-        }
+        if (radio.notify(connection.peer, part)) connection.session.partAccepted() else drop(connection)
     }
 
-    private fun connection(peer: String) = connections.getOrPut(peer) { Connection(peer) }
+    /**
+     * After a notification that failed, the watch would wait in vain. Disconnected, it comes back and goes on
+     * where it stopped; until then a late [onSent] finds nothing it could count for.
+     */
+    private fun drop(connection: Connection) {
+        connection.end()
+        connection.dropped = true
+        radio.disconnect(connection.peer)
+    }
 
     private fun forget(peer: String) {
         connections.remove(peer)?.end()
@@ -192,7 +197,7 @@ internal class GarminHost(
     }
 
     /** Refuses at once when more requests wait than a watch ever sends, which can only be a broken device. */
-    private fun request(peer: String, requestId: Int?, event: () -> Unit) {
+    private fun request(peer: String, requestId: Int?, event: (Connection) -> Unit) {
         if (openRequests.incrementAndGet() > limits.requests) {
             openRequests.decrementAndGet()
             if (requestId != null) radio.respond(peer, requestId, null)
@@ -200,7 +205,9 @@ internal class GarminHost(
         }
         post {
             openRequests.decrementAndGet()
-            event()
+            val connection = connections.getOrPut(peer) { Connection(peer) }
+            if (!connection.dropped) event(connection)
+            else if (requestId != null) radio.respond(peer, requestId, null)
         }
     }
 

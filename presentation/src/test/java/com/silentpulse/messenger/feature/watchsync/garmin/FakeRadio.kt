@@ -13,6 +13,8 @@ internal class FakeRadio(private val answers: Boolean = true) : GarminRadio {
     lateinit var listener: GarminRadio.Listener
     val opened = LinkedBlockingQueue<Unit>()
     val parts = LinkedBlockingQueue<Pair<String, ByteArray>>()
+    val disconnected = LinkedBlockingQueue<String>()
+    @Volatile var acceptsParts = true
     @Volatile var closed = false
     @Volatile var advertised = 0
     @Volatile var blocked = false
@@ -62,7 +64,12 @@ internal class FakeRadio(private val answers: Boolean = true) : GarminRadio {
         responses.getValue(requestId).put(Optional.ofNullable(value))
     }
 
-    override fun notify(peer: String, part: ByteArray): Boolean = true.also { parts.put(peer to part) }
+    override fun notify(peer: String, part: ByteArray): Boolean {
+        if (acceptsParts) parts.put(peer to part)
+        return acceptsParts
+    }
+
+    override fun disconnect(peer: String) = disconnected.put(peer)
 
     override fun close() {
         closed = true

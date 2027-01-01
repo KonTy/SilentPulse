@@ -64,8 +64,12 @@ internal class GarminSession(
     /** The next piece of the item being fetched: offset, then up to 18 bytes. Null when all is sent. */
     fun nextPart(): ByteArray? {
         if (sent >= sealed.size) return null
-        val end = minOf(sent + PART, sealed.size)
-        return (littleEndian(sent.toLong(), 2) + sealed.copyOfRange(sent, end)).also { sent = end }
+        return littleEndian(sent.toLong(), 2) + sealed.copyOfRange(sent, minOf(sent + PART, sealed.size))
+    }
+
+    /** After Android took the [nextPart]. */
+    fun partAccepted() {
+        sent = minOf(sent + PART, sealed.size)
     }
 
     private fun startOver() {

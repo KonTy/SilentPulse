@@ -45,7 +45,7 @@ internal object GarminItems {
         val items = mapOf(
             DataKind.NOTIFICATIONS to async { data.notifications()?.let(::notifications) },
             DataKind.CALENDAR to async { data.calendar(window)?.let { calendar(it, nowMs) } },
-            DataKind.CONTACTS to async { data.contacts()?.let(::contacts) }
+            DataKind.CONTACTS to async { data.contacts(ContactEntries()::add)?.let(::contacts) }
         ).mapValues { it.value.await() }
         Snapshot(items.values.filterNotNull(), items.filterValues { it == null }.keys)
     }
@@ -80,20 +80,29 @@ internal object GarminItems {
 
     /** One entry per number, as many as fit. */
     fun contacts(contacts: List<PhoneContact>): GarminItem {
-        val entries = ByteArrayOutputStream()
+        val entries = ContactEntries()
+        contacts.all { contact -> contact.numbers.all { entries.add(contact.name, it) } }
+        return item(CONTACTS) {
+            write(littleEndian(entries.count.toLong(), 2))
+            entries.bytes.writeTo(this)
+        }
+    }
+
+    private class ContactEntries {
+        val bytes = ByteArrayOutputStream()
         var count = 0
-        for ((name, number) in contacts.asSequence().flatMap { c -> c.numbers.asSequence().map { c.name to it } }) {
+            private set
+
+        /** False when there is no room for it. */
+        fun add(name: String, number: String): Boolean {
             val entry = ByteArrayOutputStream().apply {
                 text(name, 40)
                 text(number, 24)
             }
-            if (GarminProtocol.sealedSize(2 + entries.size() + entry.size()) > MAX_SEALED) break
-            entry.writeTo(entries)
+            if (GarminProtocol.sealedSize(2 + bytes.size() + entry.size()) > MAX_SEALED) return false
+            entry.writeTo(bytes)
             count++
-        }
-        return item(CONTACTS) {
-            write(littleEndian(count.toLong(), 2))
-            entries.writeTo(this)
+            return true
         }
     }
 

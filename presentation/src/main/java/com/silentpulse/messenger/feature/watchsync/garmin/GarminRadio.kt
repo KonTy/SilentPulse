@@ -23,5 +23,7 @@ internal interface GarminRadio {
     fun respond(peer: String, requestId: Int, value: ByteArray?, offset: Int = 0)
     /** When true, [Listener.onSent] follows. */
     fun notify(peer: String, part: ByteArray): Boolean
+    /** Gives up this app's use of the link. [Listener.onConnectionChanged] follows once it is gone. */
+    fun disconnect(peer: String)
     fun close()
 }

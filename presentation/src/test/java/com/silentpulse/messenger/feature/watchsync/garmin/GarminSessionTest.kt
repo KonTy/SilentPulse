@@ -10,6 +10,7 @@ import org.junit.Test
 class GarminSessionTest {
     private val key = ByteArray(32) { it.toByte() }
     private val delivered = WatchSyncPreferences(MemoryPreferences())
+        .apply { setGarminKey(hex(key)) }.garminPairing!!
     private val hello = GarminItem(16, "hello ✓".toByteArray())
     private var items = listOf(hello)
     private val session = GarminSession(key, delivered, now = { 1_798_796_672_927 })
@@ -43,7 +44,7 @@ class GarminSessionTest {
         assertFalse(session.takeCompletion())
 
         write(fetch(0))
-        val parts = generateSequence { session.nextPart() }.toList()
+        val parts = generateSequence { session.nextPart()?.also { session.partAccepted() } }.toList()
         assertTrue(parts.all { it.size <= 20 })
         assertArrayEquals(sealedHello, parts.flatMap { it.drop(2) }.toByteArray())
         assertEquals(18, parts[1].u16(0))
@@ -59,6 +60,7 @@ class GarminSessionTest {
     fun `a transfer goes on where it stopped`() {
         write(*frames(message), fetch(36))
         val part = session.nextPart()!!
+        assertArrayEquals("not accepted, so again", part, session.nextPart())
         assertEquals(36, part.u16(0))
         assertArrayEquals(sealedHello.copyOfRange(36, 54), part.copyOfRange(2, part.size))
     }

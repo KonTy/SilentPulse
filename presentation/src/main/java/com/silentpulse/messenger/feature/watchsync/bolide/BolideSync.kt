@@ -38,8 +38,12 @@ class BolideSync internal constructor(
     private val elapsed: () -> Long
 ) {
     @Inject constructor(
-        context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess, data: SelectedPhoneData
-    ) : this(preferences, data, AndroidBolideRadio(context, bluetooth, preferences), SystemClock::elapsedRealtime)
+        context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess,
+        data: SelectedPhoneData.Factory
+    ) : this(
+        preferences, data.create(SelectedPhoneData.Limits.BOLIDE),
+        AndroidBolideRadio(context, bluetooth, preferences), SystemClock::elapsedRealtime
+    )
 
     enum class State { IDLE, WAITING, CONNECTING, SYNCING }
 
@@ -65,7 +69,7 @@ class BolideSync internal constructor(
     private val _finished = MutableSharedFlow<SyncProblem?>(
         extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    private class Attempt(@Volatile var isWaiting: Boolean) {
+    private class Attempt(val pairing: WatchSyncPreferences.BolidePairing, @Volatile var isWaiting: Boolean) {
         lateinit var job: Job
     }
 
@@ -90,7 +94,7 @@ class BolideSync internal constructor(
             if (!running.isWaiting || trigger == Trigger.WAIT) return
             running.job.cancel()
         }
-        val attempt = Attempt(isWaiting = trigger == Trigger.WAIT)
+        val attempt = Attempt(preferences.bolidePairing, isWaiting = trigger == Trigger.WAIT)
         current = attempt
         attempt.job = scope.launch { radioInUse.withLock { run(trigger, attempt) } }
     }
@@ -108,11 +112,11 @@ class BolideSync internal constructor(
             val report = syncWithRetries(trigger, attempt)
             currentCoroutineContext().ensureActive()
             syncedAt = elapsed()
-            preferences.bolideSynced(System.currentTimeMillis(), report.notSent)
+            attempt.pairing.synced(System.currentTimeMillis(), report.notSent)
         } catch (e: SyncException) {
             currentCoroutineContext().ensureActive() // A cancelled attempt has nothing to report.
             Timber.w("watch sync: ${e.problem} ${e.message}")
-            preferences.bolideFailed(e.problem)
+            attempt.pairing.failed(e.problem)
             problem = e.problem
         } finally {
             _state.value = State.IDLE

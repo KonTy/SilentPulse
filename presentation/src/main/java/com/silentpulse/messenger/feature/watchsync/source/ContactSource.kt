@@ -20,19 +20,19 @@ class ContactSource @Inject constructor(private val context: Context) {
         get() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    suspend fun read(): List<PhoneContact>? {
+    /** Stops once [more] returns false for a name and number. */
+    suspend fun read(more: (String, String) -> Boolean): List<PhoneContact>? {
         if (!allowed) return null
-        return readAll(context, Phone.CONTENT_URI, COLUMNS, null, ORDER) { cursor ->
-            val contacts = ContactCollector()
-            while (cursor.moveToNext() &&
-                contacts.add(cursor.getLong(0), cursor.getString(1), cursor.getString(2))) Unit
-            contacts.toList()
+        val contacts = ContactCollector(more)
+        val ok = readRows(context, Phone.CONTENT_URI, COLUMNS, null, ORDER) {
+            contacts.add(it.getLong(0), it.getString(1), it.getString(2))
         }
+        return if (ok) contacts.toList() else null
     }
 }
 
 /** Joins rows of one number each into contacts. */
-internal class ContactCollector {
+internal class ContactCollector(private val more: (String, String) -> Boolean) {
     companion object {
         const val MAX = 2_000
         const val MAX_NUMBERS = 10
@@ -53,7 +53,9 @@ internal class ContactCollector {
         val entry = entries.getOrPut(id) { Entry(name?.trim().orEmpty().ifEmpty { shown }.limit(MAX_NAME)) }
         // The same number is often saved twice, by different apps and with other spacing
         if (entry.numbers.size < MAX_NUMBERS && dialled !in entry.numbers) {
-            entry.numbers[dialled] = shown.limit(MAX_NUMBER)
+            val kept = shown.limit(MAX_NUMBER)
+            entry.numbers[dialled] = kept
+            return more(entry.name, kept)
         }
         return true
     }

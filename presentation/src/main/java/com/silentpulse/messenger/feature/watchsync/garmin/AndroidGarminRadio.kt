@@ -85,6 +85,10 @@ internal class AndroidGarminRadio(
         return server.notifyCharacteristicChanged(device, items, false)
     }
 
+    override fun disconnect(peer: String) {
+        devices[peer]?.let { server?.cancelConnection(it) }
+    }
+
     override fun close() = releaseEach(
         { advertising?.let { advertiser?.stopAdvertising(it) } },
         { server?.close() }

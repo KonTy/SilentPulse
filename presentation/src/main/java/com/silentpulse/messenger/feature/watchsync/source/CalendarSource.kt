@@ -42,13 +42,12 @@ class CalendarSource @Inject constructor(private val context: Context) {
             .also { ContentUris.appendId(it, window.queryFromMs) }
             .also { ContentUris.appendId(it, window.queryToMs) }
             .build()
-        return readAll(context, range, COLUMNS, WANTED, "${Instances.BEGIN}, ${Instances.EVENT_ID}") { cursor ->
-            val events = ArrayList<CalendarEvent>()
-            while (cursor.moveToNext() && events.size < MAX) {
-                cursor.event().takeIf(window::holds)?.let { events += it }
-            }
-            events
+        val events = ArrayList<CalendarEvent>()
+        val ok = readRows(context, range, COLUMNS, WANTED, "${Instances.BEGIN}, ${Instances.EVENT_ID}") { cursor ->
+            cursor.event().takeIf(window::holds)?.let { events += it }
+            events.size < MAX
         }
+        return if (ok) events else null
     }
 
     private fun Cursor.event(): CalendarEvent {
@@ -67,11 +66,11 @@ class CalendarSource @Inject constructor(private val context: Context) {
 
 /**
  * [days] whole days in [zone], the first being [firstDay] days after today. Timed events follow the
- * local midnights, all-day events the same dates at midnight UTC.
+ * local starts of the days, all-day events the same dates at midnight UTC.
  */
 class CalendarWindow(nowMs: Long, firstDay: Int, days: Int, zone: TimeZone) {
-    val fromMs = midnight(nowMs, firstDay, zone)
-    val toMs = midnight(nowMs, firstDay + days, zone)
+    val fromMs = startOfDay(nowMs, firstDay, zone)
+    val toMs = startOfDay(nowMs, firstDay + days, zone)
     private val utcFrom = utcToday(nowMs, zone) + firstDay * DAY_MS
     private val utcTo = utcFrom + days * DAY_MS
 
@@ -88,14 +87,16 @@ class CalendarWindow(nowMs: Long, firstDay: Int, days: Int, zone: TimeZone) {
     private companion object {
         const val DAY_MS = 86_400_000L
 
-        fun midnight(timeMs: Long, days: Int, zone: TimeZone): Long = Calendar.getInstance(zone).run {
-            timeInMillis = timeMs
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_MONTH, days)
-            timeInMillis
+        /** Where the clocks change at midnight, a day can start at 01:00 or have two midnights; the first counts. */
+        fun startOfDay(timeMs: Long, days: Int, zone: TimeZone): Long {
+            val midnight = Calendar.getInstance(zone).run {
+                timeInMillis = timeMs
+                val (year, month, day) = listOf(Calendar.YEAR, Calendar.MONTH, Calendar.DAY_OF_MONTH).map(::get)
+                clear()
+                set(year, month, day + days)
+                timeInMillis
+            }
+            return utcToday(timeMs, zone) + days * DAY_MS - zone.getOffset(midnight - 1)
         }
 
         fun utcToday(timeMs: Long, zone: TimeZone): Long {

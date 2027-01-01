@@ -2,7 +2,6 @@ package com.silentpulse.messenger.feature.watchsync.garmin
 
 import android.content.Context
 import com.silentpulse.messenger.feature.watchsync.BluetoothAccess
-import com.silentpulse.messenger.feature.watchsync.SyncWakeLock
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
 import com.silentpulse.messenger.feature.watchsync.source.PhoneData
 import com.silentpulse.messenger.feature.watchsync.source.SelectedPhoneData
@@ -27,24 +26,18 @@ class GarminServer internal constructor(
     private val preferences: WatchSyncPreferences,
     private val data: PhoneData,
     private val canOpen: () -> Boolean,
-    private val newRadio: () -> GarminRadio,
-    private val keepAwake: (limitMs: Long) -> AutoCloseable
+    private val newRadio: () -> GarminRadio
 ) {
     @Inject constructor(
-        context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess, data: SelectedPhoneData
+        context: Context, preferences: WatchSyncPreferences, bluetooth: BluetoothAccess,
+        data: SelectedPhoneData.Factory
     ) : this(
-        preferences, data,
+        preferences, data.create(SelectedPhoneData.Limits.GARMIN),
         canOpen = { bluetooth.canAdvertise && bluetooth.isOn },
-        newRadio = { AndroidGarminRadio(context, bluetooth) },
-        keepAwake = { limit -> SyncWakeLock(context, "garmin-sync").also { it.hold(limit) } }
+        newRadio = { AndroidGarminRadio(context, bluetooth) }
     )
 
     enum class State { OFF, WAITING, UNAVAILABLE }
-
-    private companion object {
-        /** Longer than reading the phone's data may take. */
-        const val READ_MS = 15_000L
-    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(State.OFF)
@@ -53,15 +46,15 @@ class GarminServer internal constructor(
     /** One radio at a time: the next opens only after the last has closed. */
     private val radioInUse = Mutex()
     private var job: Job? = null
-    private var key: ByteArray? = null
+    private var pairing: WatchSyncPreferences.GarminPairing? = null
 
     /** Changes nothing while it runs with the same key. Tries again after a failure. */
     fun open() {
-        val wanted = preferences.garminKey
+        val wanted = preferences.garminPairing
         if (wanted == null || !canOpen()) return close()
-        if (job?.isActive == true && wanted.contentEquals(key)) return
+        if (job?.isActive == true && wanted === pairing) return
         job?.cancel()
-        key = wanted
+        pairing = wanted
         job = scope.launch { radioInUse.withLock { host(wanted) } }
     }
 
@@ -71,18 +64,14 @@ class GarminServer internal constructor(
         _state.value = State.OFF
     }
 
-    private suspend fun host(key: ByteArray) {
+    private suspend fun host(pairing: WatchSyncPreferences.GarminPairing) {
         var ended = State.OFF
         try {
             GarminHost(
-                key, newRadio(), preferences,
-                readItems = {
-                    keepAwake(READ_MS).use {
-                        GarminItems.read(data, System.currentTimeMillis(), TimeZone.getDefault())
-                    }
-                },
+                pairing.key, newRadio(), pairing,
+                readItems = { GarminItems.read(data, System.currentTimeMillis(), TimeZone.getDefault()) },
                 onWaiting = { _state.value = State.WAITING },
-                onSynced = { notSent -> preferences.garminSynced(System.currentTimeMillis(), notSent) }
+                onSynced = { notSent -> pairing.synced(System.currentTimeMillis(), notSent) }
             ).run()
             currentCoroutineContext().ensureActive()
             ended = State.UNAVAILABLE

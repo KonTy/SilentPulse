@@ -13,7 +13,7 @@ import javax.inject.Singleton
 
 /** Settings and last results of the watch sync. Kept apart from the app's settings, so no backup includes the key. */
 @Singleton
-class WatchSyncPreferences(private val preferences: SharedPreferences) : DeliveredItems {
+class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     @Inject constructor(context: Context) : this(
         context.getSharedPreferences("watch_sync", Context.MODE_PRIVATE)
@@ -36,13 +36,21 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
         get() = preferences.getString("bolide_address", null)?.let { address ->
             Watch(address, preferences.getString("bolide_name", null) ?: address)
         }
-        set(value) = edit {
-            putString("bolide_address", value?.address)
-            putString("bolide_name", value?.name)
-            remove("bolide_last_sync")
-            remove("bolide_problem")
-            remove("bolide_not_sent")
+        @Synchronized set(value) {
+            if (!value?.address.equals(watch?.address, ignoreCase = true)) bolidePairing = BolidePairing()
+            edit {
+                putString("bolide_address", value?.address)
+                putString("bolide_name", value?.name)
+                remove("bolide_last_sync")
+                remove("bolide_problem")
+                remove("bolide_not_sent")
+            }
         }
+
+    /** Takes the results of syncs with the watch chosen now. */
+    @get:Synchronized
+    var bolidePairing = BolidePairing()
+        private set
 
     val bolideLastSync: Long get() = preferences.getLong("bolide_last_sync", 0)
 
@@ -54,13 +62,20 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
     /** What the last sync left out because it could not be read or the watch refused it. */
     val bolideNotSent: Set<DataKind> get() = kinds("bolide_not_sent")
 
-    fun bolideSynced(time: Long, notSent: Set<DataKind>) = edit {
-        putLong("bolide_last_sync", time)
-        putStringSet("bolide_not_sent", notSent.mapTo(HashSet()) { it.name })
-        remove("bolide_problem")
-    }
+    /** Once another watch is chosen, what this one still reports is dropped. */
+    inner class BolidePairing internal constructor() {
+        fun synced(time: Long, notSent: Set<DataKind>) = save {
+            putLong("bolide_last_sync", time)
+            putStringSet("bolide_not_sent", notSent.mapTo(HashSet()) { it.name })
+            remove("bolide_problem")
+        }
 
-    fun bolideFailed(problem: SyncProblem) = edit { putString("bolide_problem", problem.name) }
+        fun failed(problem: SyncProblem) = save { putString("bolide_problem", problem.name) }
+
+        private fun save(change: SharedPreferences.Editor.() -> Unit) = synchronized(this@WatchSyncPreferences) {
+            if (bolidePairing === this) edit(change)
+        }
+    }
 
     var garminEnabled: Boolean
         get() = preferences.getBoolean("garmin_enabled", false)
@@ -72,38 +87,60 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) : Deliver
     /** False when [text] is not a key. Another key means another watch app, which holds nothing yet. */
     fun setGarminKey(text: String): Boolean {
         if (GarminProtocol.parseKey(text) == null) return false
-        edit {
-            putString("garmin_key", text.filterNot(Char::isWhitespace).lowercase())
-            remove("garmin_delivered")
-        }
+        saveGarminKey(text.filterNot(Char::isWhitespace).lowercase())
         return true
     }
 
-    fun removeGarminKey() = edit {
-        remove("garmin_key")
-        remove("garmin_delivered")
+    fun removeGarminKey() = saveGarminKey(null)
+
+    @Synchronized
+    private fun saveGarminKey(key: String?) {
+        edit {
+            putString("garmin_key", key)
+            remove("garmin_delivered")
+            remove("garmin_last_sync")
+            remove("garmin_not_sent")
+        }
+        garminPairing = garminKey?.let(::GarminPairing)
     }
+
+    /** What belongs to the key in use; null without one. */
+    @get:Synchronized
+    var garminPairing: GarminPairing? = garminKey?.let(::GarminPairing)
+        private set
 
     val garminLastSync: Long get() = preferences.getLong("garmin_last_sync", 0)
 
     val garminNotSent: Set<DataKind> get() = kinds("garmin_not_sent")
 
-    fun garminSynced(time: Long, notSent: Set<DataKind>) = edit {
-        putLong("garmin_last_sync", time)
-        putStringSet("garmin_not_sent", notSent.mapTo(HashSet()) { it.name })
+    /** Once another key is set, this one knows of nothing delivered and what it still reports is dropped. */
+    inner class GarminPairing internal constructor(val key: ByteArray) : DeliveredItems {
+        fun synced(time: Long, notSent: Set<DataKind>) = ifCurrent {
+            edit {
+                putLong("garmin_last_sync", time)
+                putStringSet("garmin_not_sent", notSent.mapTo(HashSet()) { it.name })
+            }
+        }
+
+        override fun isDelivered(name: String): Boolean {
+            ifCurrent { return name in delivered() }
+            return false
+        }
+
+        override fun markDelivered(name: String) = ifCurrent {
+            val kind = name.substringBefore('-')
+            val kept = delivered().filterTo(HashSet()) { it.substringBefore('-') != kind }
+            edit { putStringSet("garmin_delivered", kept + name) }
+        }
+
+        override fun forgetDelivered() = ifCurrent { edit { remove("garmin_delivered") } }
+
+        private fun delivered() = preferences.getStringSet("garmin_delivered", null).orEmpty()
+
+        private inline fun ifCurrent(action: () -> Unit) = synchronized(this@WatchSyncPreferences) {
+            if (garminPairing === this) action()
+        }
     }
-
-    override fun isDelivered(name: String) = name in delivered()
-
-    override fun markDelivered(name: String) {
-        val kind = name.substringBefore('-')
-        val kept = delivered().filterTo(HashSet()) { it.substringBefore('-') != kind }
-        edit { putStringSet("garmin_delivered", kept + name) }
-    }
-
-    override fun forgetDelivered() = edit { remove("garmin_delivered") }
-
-    private fun delivered() = preferences.getStringSet("garmin_delivered", null).orEmpty()
 
     fun sends(kind: DataKind) = preferences.getBoolean("send_${kind.wireName}", false)
 

@@ -1,16 +1,33 @@
 package com.silentpulse.messenger.feature.watchsync.source
 
 import android.app.Notification
+import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.CancellationSignal
 import com.silentpulse.messenger.feature.watchsync.MemoryPreferences
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
+import com.silentpulse.messenger.feature.watchsync.bolide.FakePhoneData
+import com.silentpulse.messenger.feature.watchsync.garmin.GarminItems
+import com.silentpulse.messenger.feature.watchsync.garmin.u16
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockConstruction
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 class PhoneDataTest {
     private fun notification(
@@ -82,7 +99,7 @@ class PhoneDataTest {
 
     @Test
     fun `numbers of a contact are joined and repeated ones dropped`() {
-        val contacts = ContactCollector().apply {
+        val contacts = ContactCollector { _, _ -> true }.apply {
             add(1, "Ann", "+49 170 123")
             add(2, null, "112")
             add(1, "Ann", "+49170123")
@@ -94,7 +111,7 @@ class PhoneDataTest {
 
     @Test
     fun `contacts stop at the limit`() {
-        val collector = ContactCollector()
+        val collector = ContactCollector { _, _ -> true }
         repeat(ContactCollector.MAX) { assertTrue(collector.add(it.toLong(), "N$it", "$it")) }
         assertTrue(collector.add(0, "N0", "second number"))
         assertFalse(collector.add(99_999, "Late", "1"))
@@ -147,7 +164,7 @@ class PhoneDataTest {
         val calendar = mock(CalendarSource::class.java)
         val window = CalendarWindow(0, 0, 1, TimeZone.getTimeZone("UTC"))
         `when`(calendar.read(window)).thenReturn(null)
-        val data = SelectedPhoneData(preferences, NotificationSource(context), calendar, ContactSource(context))
+        val data = phoneData(preferences, calendar, ContactSource(context))
         preferences.setSends(DataKind.CALENDAR, true)
         assertNull(data.calendar(window))
         preferences.setSends(DataKind.CALENDAR, false)
@@ -156,17 +173,131 @@ class PhoneDataTest {
         assertEquals(emptyList<PhoneContact>(), data.contacts())
     }
 
+    private fun phoneData(
+        preferences: WatchSyncPreferences, calendar: CalendarSource, contacts: ContactSource,
+        limits: SelectedPhoneData.Limits = SelectedPhoneData.Limits.GARMIN
+    ) = SelectedPhoneData(
+        preferences, NotificationSource(mock(Context::class.java)), calendar, contacts, limits, { AutoCloseable {} }, { time }
+    )
+
+    private var time = 0L
+    private fun timed(limitMs: Long, keepMs: Long) =
+        TimedRead<String>(limitMs, keepMs, { AutoCloseable {} }, { time })
+
     @Test
     fun `a stuck source is given up and can be read again once it is free`() = runBlocking {
-        val timed = TimedRead(100)
+        val timed = timed(100, 0)
         val stuck = CountDownLatch(1)
-        assertNull(timed.read { stuck.await(); "late" })
+        assertNull(timed.read(1) { stuck.await(); "late" })
         var asked = false
-        assertNull(timed.read { asked = true; "second" })
+        assertNull(timed.read(1) { asked = true; "second" })
         assertFalse(asked)
         stuck.countDown()
-        assertEquals("third", timed.read { "third" })
-        assertNull(timed.read<String> { throw IllegalStateException() })
+        assertEquals("third", timed.read(1) { "third" })
+        assertNull(timed.read(1) { throw IllegalStateException() })
+        assertEquals("fourth", timed.read(1) { "fourth" })
+    }
+
+    @Test
+    fun `contacts that take six seconds reach both watches`() = runBlocking {
+        val preferences = WatchSyncPreferences(MemoryPreferences()).apply { setSends(DataKind.CONTACTS, true) }
+        val reads = AtomicInteger()
+        val contacts = mock(ContactSource::class.java) {
+            reads.incrementAndGet()
+            Thread.sleep(6_000)
+            listOf(PhoneContact("Ann", listOf("1")))
+        }
+        fun data(limits: SelectedPhoneData.Limits) =
+            phoneData(preferences, mock(CalendarSource::class.java), contacts, limits)
+        val bolide = async(Dispatchers.Default) { data(SelectedPhoneData.Limits.BOLIDE).contacts() }
+        val garmin = data(SelectedPhoneData.Limits.GARMIN)
+        assertNull(garmin.contacts())
+        assertEquals("Ann", garmin.contacts()?.single()?.name)
+        assertEquals("Ann", bolide.await()?.single()?.name)
+        assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun `a late result serves one equal request in time`() = runBlocking {
+        val timed = timed(50, 1_000)
+        suspend fun late(request: Int) {
+            val done = CompletableDeferred<Unit>()
+            assertNull(timed.read(request) { delay(150); "late".also { done.complete(Unit) } })
+            done.await()
+        }
+        late(1)
+        assertEquals("late", timed.read(1) { "new" })
+        assertEquals("new", timed.read(1) { "new" })
+        late(1)
+        assertEquals("other request", "new", timed.read(2) { "new" })
+        late(1)
+        time += 1_000
+        assertEquals("too old", "new", timed.read(1) { "new" })
+    }
+
+    @Test
+    fun `a read whose watch left goes on for the next one`() = runBlocking {
+        val timed = timed(5_000, 1_000)
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val left = launch { timed.read(1) { started.complete(Unit); gate.await(); "first" } }
+        started.await()
+        left.cancelAndJoin()
+        gate.complete(Unit)
+        assertEquals("first", timed.read(1) { "second" })
+    }
+
+    private fun rows(cursor: Cursor): Context {
+        val resolver = mock(ContentResolver::class.java) { cursor }
+        return mock(Context::class.java) { resolver }
+    }
+
+    @Test
+    fun `cancelling stops between two rows`() = runBlocking {
+        val cursor = mock(Cursor::class.java)
+        `when`(cursor.moveToNext()).thenReturn(true)
+        var rows = 0
+        mockConstruction(CancellationSignal::class.java).use { signals ->
+            launch {
+                readRows(rows(cursor), mock(Uri::class.java), emptyArray(), null, "") {
+                    if (++rows == 3) cancel()
+                    rows < 100
+                }
+            }.join()
+            verify(signals.constructed().single()).cancel()
+        }
+        assertEquals(3, rows)
+        verify(cursor).close()
+    }
+
+    @Test
+    fun `Garmin reads only the contacts that fit`() = runBlocking {
+        var read = 0
+        val data = object : PhoneData by FakePhoneData() {
+            override suspend fun contacts(more: (String, String) -> Boolean): List<PhoneContact> {
+                val collector = ContactCollector(more)
+                do read++ while (collector.add(read.toLong(), "Contact $read", "+49 170 $read"))
+                return collector.toList()
+            }
+        }
+        val item = GarminItems.read(data, 0, TimeZone.getTimeZone("UTC")).items.last()
+        assertEquals(read - 1, item.content.u16(0))
+        assertTrue(read in 100..400)
+    }
+
+    @Test
+    fun `a day begins at its first moment where the clocks change at midnight`() {
+        fun window(now: Long, zone: String) = CalendarWindow(now, 0, 1, TimeZone.getTimeZone(zone))
+        // 4 November 2018 began at 01:00 in Sao Paulo
+        val saoPaulo = window(1_541_343_600_000, "America/Sao_Paulo")
+        assertEquals(1_541_300_400_000, saoPaulo.fromMs)
+        assertEquals(1_541_383_200_000, saoPaulo.toMs)
+        val dayBefore = window(1_541_257_200_000, "America/Sao_Paulo")
+        assertEquals(1_541_300_400_000, dayBefore.toMs)
+        // 4 November 2018 had two midnights in Havana
+        val havana = window(1_541_343_600_000, "America/Havana")
+        assertEquals(1_541_304_000_000, havana.fromMs)
+        assertEquals(1_541_394_000_000, havana.toMs)
     }
 
     private val day = 86_400_000L

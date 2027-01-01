@@ -13,5 +13,5 @@ internal class FakePhoneData(
 ) : PhoneData {
     override suspend fun notifications() = notifications
     override suspend fun calendar(window: CalendarWindow) = events?.filter(window::holds)
-    override suspend fun contacts() = contacts
+    override suspend fun contacts(more: (String, String) -> Boolean) = contacts
 }

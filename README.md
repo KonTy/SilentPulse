@@ -226,7 +226,8 @@ Contacts live in Android's shared contacts database, so the dialer and other app
 
 Settings → Watch sync sends notifications, calendar events and contacts to a watch over Bluetooth. Everything is off
 until you switch it on, and each permission is asked for only then. Nothing is copied or polled on the phone: the data
-is read at the moment of a sync, and only what changed is sent.
+is read at the moment of a sync, and only what changed is sent. If calendar or contacts take too long for a Garmin
+watch, the finished read stays in memory for about an hour, for its next sync.
 
 - **BolideOS:** start “Sync now” on the watch, then tap Pair a watch. From then on Android 12 and later wake
   SilentPulse when the watch is near. Older versions need a small background service, with a silent notification.

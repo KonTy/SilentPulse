@@ -43,7 +43,7 @@ class GarminHostTest {
         limits: GarminHost.Limits = GarminHost.Limits(),
         read: suspend () -> GarminItems.Snapshot = { GarminItems.read(data, now, TimeZone.getDefault()) }
     ) = scope.launch {
-        GarminHost(key, radio, preferences, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
+        GarminHost(key, radio, preferences.garminPairing!!, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
     }.also { radio.started() }
 
     private fun eventually(what: String, check: () -> Boolean) {
@@ -139,16 +139,61 @@ class GarminHostTest {
         assertTrue(watch.held.getValue(17).size > 1)
     }
 
-    @Test
-    fun `a notification that never leaves ends the transfer but not the host`() {
-        host(GarminHost.Limits(sendMs = 50))
+    /** The watch is disconnected, refused until that is done, and then goes on where it stopped. */
+    private fun failedSend(limits: GarminHost.Limits = GarminHost.Limits(), fail: (Watch) -> Unit) {
+        host(limits)
         val watch = Watch("a")
         watch.hello()
         watch.readReply()
         watch.subscribe()
+        fail(watch)
+        assertEquals("a", radio.disconnected.poll(5, TimeUnit.SECONDS))
+        radio.listener.onSent("a", true)
+        assertNull(watch.readReply())
+        assertNull(watch.write(watch.fetchFrame(0)))
+        assertTrue(radio.parts.isEmpty())
+
+        radio.listener.onConnectionChanged("a")
+        watch.hello()
+        watch.subscribe()
+        watch.readReply()
+        assertEquals(18, watch.fetch(18).u16(0))
+        assertTrue(radio.parts.isEmpty())
+        radio.listener.onSent("a", true)
+        assertEquals(36, radio.part("a").u16(0))
+        assertTrue(radio.disconnected.isEmpty())
+    }
+
+    @Test
+    fun `a notification Android refuses ends the connection`() = failedSend { watch ->
+        radio.acceptsParts = false
+        assertNotNull(watch.write(watch.fetchFrame(0)))
+        eventually("refused") { radio.disconnected.isNotEmpty() }
+        radio.acceptsParts = true
+    }
+
+    @Test
+    fun `a notification that fails ends the connection`() = failedSend { watch ->
         watch.fetch(0)
-        eventually("connection dropped") { watch.readReply()?.size == 0 }
-        assertEquals(listOf(16, 17, 18), watch.sync())
+        radio.listener.onSent("a", false)
+    }
+
+    @Test
+    fun `a notification that is never confirmed ends the connection, and a late word counts for nothing`() =
+        failedSend(GarminHost.Limits(sendMs = 300)) { watch -> watch.fetch(0) }
+
+    @Test
+    fun `a receipt under a former key does not count for the next watch`() {
+        host()
+        val former = Watch("a")
+        preferences.setGarminKey("ab".repeat(32))
+        former.hello()
+        former.subscribe()
+        val reply = former.readReply()!!
+        former.confirm(reply.copyOfRange(7, 11))
+        val name = "16-" + reply.copyOfRange(7, 11).joinToString("") { "%02x".format(it) }
+        assertEquals(GarminItems.notifications(emptyList()).name, name)
+        assertFalse(preferences.garminPairing!!.isDelivered(name))
     }
 
     @Test
@@ -159,7 +204,7 @@ class GarminHostTest {
         })) {
             val broken = FakeRadio(answers = false)
             val job = scope.launch {
-                GarminHost(key, broken, preferences, GarminHost.Limits(startMs = 200), { error("") }, {}, {}).run()
+                GarminHost(key, broken, preferences.garminPairing!!, GarminHost.Limits(startMs = 200), { error("") }, {}, {}).run()
             }
             broken.opened.poll(5, TimeUnit.SECONDS)
             fail(broken)
@@ -186,7 +231,7 @@ class GarminHostTest {
         val server = GarminServer(preferences, data, { true }, {
             assertTrue("one radio at a time", radios.all { it.closed })
             FakeRadio().also { radios += it }
-        }, { AutoCloseable {} })
+        })
         server.open()
         eventually("waiting") { server.state.value == GarminServer.State.WAITING }
         server.open()
@@ -262,6 +307,11 @@ class GarminHostTest {
             }
         }
 
+        fun confirm(hash: ByteArray) {
+            val signed = "AK".toByteArray() + littleEndian(session.toLong(), 2) + hash
+            assertNotNull(write(byteArrayOf(-1, -1) + hash + mac(signed).copyOf(8)))
+        }
+
         /** A whole connection. Returns the kinds it had to download. */
         fun sync(): List<Int> {
             val fetched = ArrayList<Int>()
@@ -279,8 +329,7 @@ class GarminHostTest {
                     held[kind] = content
                     hashes[kind] = name
                 }
-                val signed = "AK".toByteArray() + littleEndian(session.toLong(), 2) + hash
-                assertNotNull(write(byteArrayOf(-1, -1) + hash + mac(signed).copyOf(8)))
+                confirm(hash)
             }
             radio.listener.onConnectionChanged(peer)
             return fetched
