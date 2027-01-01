@@ -26,6 +26,10 @@ class WatchSetupTest {
         override fun askBluetooth() { asked += "bluetooth" }
         override fun search(search: Int) { searches += search }
         override fun sync() { asked += "sync" }
+        override fun check(search: Int) { checks += search }
+        override fun drop() { asked += "drop" }
+        override fun use() { asked += "use" }
+        val checks = ArrayList<Int>()
         override fun link(search: Int) { asked += "link $search" }
         override fun connected(wasPaired: Boolean, isLinked: Boolean) { asked += "connected $wasPaired $isLinked" }
         override fun retryAfter(ms: Long?) {
@@ -181,6 +185,73 @@ class WatchSetupTest {
     private fun choosePaired() {
         setup.begin(Action.FIND_WATCH)
         assertTrue(setup.onChosen(1, wasPaired = true))
+        assertEquals(listOf(1), screen.checks)
+        assertTrue("nothing is saved before the check", screen.asked.isEmpty())
+        setup.onChecked(1, null)
+        assertEquals(listOf("use"), screen.asked)
+        screen.asked.clear()
+    }
+
+    @Test
+    fun `a device that fails its check is dropped and nothing ever uses it`() {
+        for (problem in SyncProblem.values()) {
+            val screen = Screen()
+            val setup = WatchSetup(screen, { time })
+            setup.begin(Action.FIND_WATCH)
+            setup.onChosen(1, wasPaired = true)
+            setup.onChecked(1, problem)
+            setup.onChecked(1, null)
+            setup.onSynced(canLink = true)
+            setup.retry()
+            assertEquals(listOf("drop"), screen.asked)
+            assertEquals(problem, setup.state.checkProblem)
+            assertEquals(listOf(1), screen.checks)
+            setup.begin(Action.FIND_WATCH)
+            assertNull(setup.state.checkProblem)
+            assertEquals(listOf(1, 2), screen.searches)
+        }
+    }
+
+    @Test
+    fun `leaving the screen drops the device, also during pairing`() {
+        for (isPairing in listOf(false, true)) {
+            val screen = Screen()
+            val setup = WatchSetup(screen, { time })
+            setup.onLeft()
+            setup.begin(Action.FIND_WATCH)
+            setup.onLeft()
+            assertTrue("a list of Android may be open", setup.state.isSearching)
+            setup.onChosen(1, wasPaired = false)
+            if (isPairing) setup.onPairing(1)
+            assertEquals(if (isPairing) Phase.PAIRING else Phase.CHECKING, setup.state.phase)
+            setup.onLeft()
+            setup.onChecked(1, null)
+            assertEquals(listOf("drop"), screen.asked)
+            assertEquals(Problem.LEFT, setup.state.problem)
+        }
+    }
+
+    @Test
+    fun `a check saved with the screen does not go on`() {
+        setup.begin(Action.FIND_WATCH)
+        setup.onChosen(1, wasPaired = false)
+        val next = Screen()
+        val restored = recreate(setup, next)
+        restored.retry()
+        restored.onChecked(1, null)
+        assertEquals(Phase.IDLE, restored.state.phase)
+        assertEquals(Problem.LEFT, restored.state.problem)
+        assertTrue(next.asked.isEmpty() && next.checks.isEmpty())
+    }
+
+    @Test
+    fun `a check does not ask for a code when the watch was paired`() {
+        setup.begin(Action.FIND_WATCH)
+        setup.onChosen(1, wasPaired = true)
+        setup.onPairing(1)
+        assertEquals(Phase.CHECKING, setup.state.phase)
+        setup.begin(Action.FIND_WATCH)
+        assertEquals("one at a time", 1, screen.searches.size)
     }
 
     @Test
@@ -205,6 +276,7 @@ class WatchSetupTest {
 
         setup.begin(Action.FIND_WATCH)
         setup.onChosen(3, wasPaired = false)
+        setup.onChecked(3, null)
         setup.onSynced(canLink = true)
         setup.onList(4)
         val next = Screen()
@@ -248,7 +320,9 @@ class WatchSetupTest {
     @Test
     fun `the former watch is replaced before its results count`() {
         setup.begin(Action.FIND_WATCH)
-        setup.onChosen(1, wasPaired = true) { assertFalse(setup.state.isFinishing) }
+        setup.onChosen(1, wasPaired = true)
+        assertFalse(setup.state.isFinishing)
+        setup.onChecked(1, null)
         assertTrue(setup.state.isFinishing)
         setup.onChosen(1, wasPaired = true) { fail("too late") }
     }
@@ -258,16 +332,6 @@ class WatchSetupTest {
         choosePaired()
         setup.onSynced(canLink = false)
         assertEquals(listOf("connected true true"), screen.asked)
-    }
-
-    @Test
-    fun `a device without the service can be replaced by another`() {
-        choosePaired()
-        setup.onNoService()
-        assertEquals(Problem.NO_SERVICE, setup.state.problem)
-        assertFalse(setup.state.isFinishing)
-        setup.begin(Action.FIND_WATCH)
-        assertEquals(listOf(1, 2), screen.searches)
     }
 
     @Test
@@ -309,6 +373,7 @@ class WatchSetupTest {
 
         val chosen = recreate(setup, Screen())
         assertTrue(chosen.onChosen(1, wasPaired = true))
+        chosen.onChecked(1, null)
         val last = recreate(chosen, Screen()).state
         assertTrue(last.isFinishing && last.wasPaired && !last.isSearching)
     }

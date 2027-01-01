@@ -775,6 +775,7 @@
     <string name="watch_sync_connected_no_code">This phone and the watch were paired already, so no code was needed.</string>
     <string name="watch_sync_connected_not_linked">Android will not tell SilentPulse when the watch is near. SilentPulse waits for it itself and shows a silent notification for that.</string>
     <string name="watch_sync_linking">Almost done. If Android asks about your watch, allow it.</string>
+    <string name="watch_sync_left">Setup stopped because you left this screen. Nothing was changed. Tap the button to start again.</string>
     <string name="watch_sync_no_service">This is not a BolideOS watch, or its software is too old for phone sync. Choose another device, or update the watch and try again.</string>
     <string name="watch_sync_connected_choose">Now choose under “What to send” what the watch may show.</string>
     <string name="watch_sync_connected_microcore">Microcore has its own setup, once, in that app. It needs no new code.</string>

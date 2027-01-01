@@ -21,13 +21,17 @@ internal class WatchSetup(
         CHOOSING,
         /** Before the next search. */
         PAUSED,
+        /** A connection shows whether the chosen device is a watch. Until then nothing else knows of it. */
+        CHECKING,
+        /** The same, while the user may have to compare the codes. */
+        PAIRING,
         /** The watch has synced, and Android is to tell from now on when it is near. */
         LINKING,
         /** Android asks the user about that. */
         CONFIRMING
     }
 
-    enum class Problem { NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_PAIRED_IN_ANDROID, NO_SERVICE }
+    enum class Problem { NOT_ALLOWED, BLUETOOTH_OFF, NOT_CHOSEN, NOT_PAIRED_IN_ANDROID, LEFT }
 
     data class State(
         val action: Action = Action.FIND_WATCH,
@@ -38,11 +42,14 @@ internal class WatchSetup(
         /** The watch is not among the paired devices, so only a search can find it. */
         val isNotListed: Boolean = false,
         val problem: Problem? = null,
-        /** From choosing a watch until it has synced once. */
+        /** Why the chosen device is not used. */
+        val checkProblem: SyncProblem? = null,
+        /** From a successful check until it has synced once. */
         val isFinishing: Boolean = false,
         val wasPaired: Boolean = false
     ) : Serializable {
         val isSearching get() = phase == Phase.SEARCHING || phase == Phase.CHOOSING || phase == Phase.PAUSED
+        val isChecking get() = phase == Phase.CHECKING || phase == Phase.PAIRING
         val isLinking get() = phase == Phase.LINKING || phase == Phase.CONFIRMING
         /** Android has something open whose result is still to come. */
         val isListOpen get() = phase == Phase.CHOOSING || phase == Phase.CONFIRMING
@@ -56,6 +63,12 @@ internal class WatchSetup(
         /** Answers with [onList] or [onSearchFailed], naming the same [search]. */
         fun search(search: Int)
         fun sync()
+        /** Connects to the chosen device once and answers with [onChecked], naming the same [search]. */
+        fun check(search: Int)
+        /** Forgets the chosen device and ends its check. */
+        fun drop()
+        /** Saves the chosen device as the watch and starts to sync with it. */
+        fun use()
         /** Answers with [onList] or [onLinked], naming the same [search]. */
         fun link(search: Int)
         /** All is done. Not [isLinked] when Android would not tell when the watch is near. */
@@ -77,6 +90,7 @@ internal class WatchSetup(
         when (it.phase) {
             Phase.SEARCHING -> it.copy(phase = Phase.PAUSED)
             Phase.LINKING -> it.copy(phase = Phase.IDLE) // onSynced comes again.
+            Phase.CHECKING, Phase.PAIRING -> it.copy(phase = Phase.IDLE, problem = Problem.LEFT)
             else -> it
         }
     }
@@ -86,8 +100,10 @@ internal class WatchSetup(
         }
 
     fun begin(action: Action) {
-        if (state.isSearching || state.isLinking) return
-        state = state.copy(action = action, problem = null, isNotListed = false, deadline = elapsed() + SEARCH_MS)
+        if (state.isSearching || state.isChecking || state.isLinking) return
+        state = state.copy(
+            action = action, problem = null, checkProblem = null, isNotListed = false, deadline = elapsed() + SEARCH_MS
+        )
         proceed()
     }
 
@@ -141,14 +157,38 @@ internal class WatchSetup(
         screen.search(search)
     }
 
-    /** False, without calling [use], when the choice comes too late. */
-    fun onChosen(search: Int, wasPaired: Boolean, use: () -> Unit = {}): Boolean {
+    /** Not [accept]ed when the choice comes too late. */
+    fun onChosen(search: Int, wasPaired: Boolean, accept: () -> Unit = {}): Boolean {
         val isOpen = state.phase == Phase.SEARCHING || state.phase == Phase.CHOOSING
         if (!isOpen || search != state.search || elapsed() >= state.deadline) return false
         screen.retryAfter(null)
-        use() // First, as the results of the former watch must not pass for those of this one.
-        state = State(search = search, isFinishing = true, wasPaired = wasPaired)
+        accept()
+        state = state.copy(phase = Phase.CHECKING, wasPaired = wasPaired)
+        screen.check(search)
         return true
+    }
+
+    fun onPairing(search: Int) {
+        if (state.phase == Phase.CHECKING && !state.wasPaired && search == state.search) enter(Phase.PAIRING)
+    }
+
+    /** With a [problem] all stays as it was before the choice. */
+    fun onChecked(search: Int, problem: SyncProblem?) {
+        if (!state.isChecking || search != state.search) return
+        if (problem != null) {
+            screen.drop()
+            state = state.copy(phase = Phase.IDLE, checkProblem = problem)
+            return
+        }
+        screen.use() // First, as the results of the former watch must not pass for those of this one.
+        state = State(search = search, isFinishing = true, wasPaired = state.wasPaired)
+    }
+
+    /** The user left the screen. */
+    fun onLeft() {
+        if (!state.isChecking) return
+        screen.drop()
+        state = state.copy(phase = Phase.IDLE, problem = Problem.LEFT)
     }
 
     fun onNotPairedInAndroid() = fail(Problem.NOT_PAIRED_IN_ANDROID)
@@ -187,15 +227,12 @@ internal class WatchSetup(
         screen.connected(wasPaired, isLinked)
     }
 
-    /** What was chosen is no BolideOS watch, or an old one. */
-    fun onNoService() = fail(Problem.NO_SERVICE)
-
     private fun enter(phase: Phase) {
         state = state.copy(phase = phase)
     }
 
     private fun fail(problem: Problem) {
         screen.retryAfter(null)
-        state = state.copy(phase = Phase.IDLE, problem = problem, isFinishing = false)
+        state = state.copy(phase = Phase.IDLE, problem = problem)
     }
 }

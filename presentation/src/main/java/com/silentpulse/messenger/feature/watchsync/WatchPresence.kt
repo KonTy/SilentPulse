@@ -61,7 +61,12 @@ class WatchPresence @Inject constructor(private val context: Context) {
             .addDeviceFilter(BluetoothDeviceFilter.Builder().setAddress(address.uppercase()).build())
             .setSingleDevice(true)
             .build()
-        from.getSystemService(CompanionDeviceManager::class.java).associate(request, callback, null)
+        try {
+            from.getSystemService(CompanionDeviceManager::class.java).associate(request, callback, null)
+        } catch (e: RuntimeException) {
+            Timber.w("watch presence: ${e.javaClass.simpleName}")
+            callback.onFailure(e.javaClass.simpleName)
+        }
     }
 
     @Suppress("DEPRECATION") // Later versions still fill it in, next to their own extra.
