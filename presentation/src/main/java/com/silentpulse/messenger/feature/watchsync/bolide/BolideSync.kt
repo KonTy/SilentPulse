@@ -3,6 +3,7 @@ package com.silentpulse.messenger.feature.watchsync.bolide
 import android.content.Context
 import android.os.SystemClock
 import com.silentpulse.messenger.feature.watchsync.BluetoothAccess
+import com.silentpulse.messenger.feature.watchsync.PrivacyTightened
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
@@ -41,6 +42,7 @@ class BolideSync internal constructor(
     private val radio: BolideRadio,
     private val changes: PhoneChanges,
     private val delays: PendingChanges.Delays = PendingChanges.Delays(),
+    private val now: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long
 ) {
     @Inject constructor(
@@ -82,15 +84,14 @@ class BolideSync internal constructor(
     private val _finished = MutableSharedFlow<SyncProblem?>(
         extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    private class Attempt(val pairing: WatchSyncPreferences.BolidePairing, @Volatile var isWaiting: Boolean) {
+    private inner class Attempt(val pairing: WatchSyncPreferences.BolidePairing, @Volatile var isWaiting: Boolean) {
+        val reconnects = Reconnects(pairing, now)
         lateinit var job: Job
-        /** Leaves a watch that keeps failing alone for a while. */
         @Volatile var isPausing = false
     }
 
     /** One connection at a time: the next starts only after the last has closed. */
     private val radioInUse = Mutex()
-    private val reconnects = Reconnects(elapsed)
     private var current: Attempt? = null
     @Volatile private var syncedAt: Long? = null
 
@@ -108,11 +109,11 @@ class BolideSync internal constructor(
         if (trigger == Trigger.APPEARED && recent) return
         current?.takeIf { it.job.isActive }?.let { running ->
             if (!running.isWaiting || trigger == Trigger.WAIT) return
-            if (trigger == Trigger.APPEARED && running.isPausing && !reconnects.allowsAppearance()) return
+            if (trigger == Trigger.APPEARED && running.isPausing && !running.reconnects.allowsAppearance) return
             running.job.cancel()
         }
-        if (trigger == Trigger.USER) reconnects.reset()
         val attempt = Attempt(preferences.bolidePairing, isWaiting = trigger == Trigger.WAIT)
+        if (trigger == Trigger.USER) attempt.reconnects.reset()
         current = attempt
         attempt.job = scope.launch { radioInUse.withLock { run(trigger, attempt) } }
     }
@@ -132,18 +133,16 @@ class BolideSync internal constructor(
     private suspend fun run(trigger: Trigger, attempt: Attempt) {
         var problem: SyncProblem? = null
         try {
-            _state.value = if (trigger == Trigger.WAIT) State.WAITING else State.CONNECTING
-            var liveMs = whileLive(attempt, trigger == Trigger.USER) { syncWithRetries(trigger, attempt, ATTEMPTS) }
-            while (liveMs != null) {
-                attempt.isWaiting = true
-                _state.value = State.WAITING
-                val pauseMs = reconnects.pauseAfter(liveMs)
-                if (pauseMs > 0) {
-                    attempt.isPausing = true
-                    radio.pause(pauseMs)
-                    attempt.isPausing = false
-                }
-                liveMs = whileLive(attempt, false) { syncWithRetries(Trigger.WAIT, attempt, 1) }
+            var next = trigger
+            while (true) {
+                pause(next, attempt)
+                attempt.isWaiting = next == Trigger.WAIT
+                _state.value = if (next == Trigger.WAIT) State.WAITING else State.CONNECTING
+                val liveMs = whileLive(attempt, next) {
+                    syncWithRetries(next, attempt, if (next == trigger) ATTEMPTS else 1)
+                } ?: break
+                attempt.reconnects.ended(liveMs)
+                next = Trigger.WAIT
             }
         } catch (e: SyncException) {
             currentCoroutineContext().ensureActive() // A cancelled attempt has nothing to report.
@@ -156,13 +155,24 @@ class BolideSync internal constructor(
         _finished.tryEmit(problem)
     }
 
+    /** Leaves a watch that keeps failing alone for a while. */
+    private suspend fun pause(trigger: Trigger, attempt: Attempt) {
+        val left = attempt.reconnects.pauseLeft()
+        if (left == 0L || trigger == Trigger.APPEARED && attempt.reconnects.allowsAppearance) return
+        _state.value = State.WAITING
+        attempt.isPausing = true
+        attempt.isWaiting = true
+        radio.pause(left)
+        attempt.isPausing = false
+    }
+
     /** With a live watch a passing problem is no reason to give up, only to wait longer. */
-    private suspend fun whileLive(attempt: Attempt, byUser: Boolean, sync: suspend () -> Long?): Long? = try {
+    private suspend fun whileLive(attempt: Attempt, trigger: Trigger, sync: suspend () -> Long?): Long? = try {
         sync()
     } catch (e: SyncException) {
         if (!preferences.bolideLive || !e.isPassing) throw e
         currentCoroutineContext().ensureActive()
-        if (byUser || reconnects.isSlow) attempt.pairing.failed(e.problem)
+        if (trigger == Trigger.USER || attempt.reconnects.isSlow) attempt.pairing.failed(e.problem)
         0
     }
 
@@ -190,26 +200,38 @@ class BolideSync internal constructor(
         get() = problem == SyncProblem.INTERRUPTED || problem == SyncProblem.NO_SYNC_SERVICE ||
             problem == SyncProblem.NOT_FOUND
 
+    /** Everything read and sent in one [transfer] has the permit from its start. */
+    private inner class PermittedChannel(private val link: BolideLink) : LinkChannel {
+        private var permit = preferences.privacy.permit()
+
+        suspend fun <T> transfer(block: suspend () -> T): T {
+            permit = preferences.privacy.permit()
+            return permit.run(block)
+        }
+
+        override suspend fun send(message: ByteArray) = link.send(message, permit)
+        override suspend fun receive() = link.receive()
+    }
+
     private suspend fun sync(trigger: Trigger, patiently: Boolean, attempt: Attempt, first: DataKind?): Long? {
         val link = radio.link()
         val byUser = trigger == Trigger.USER
         if (!byUser && !isPaired) throw SyncException(SyncProblem.NOT_PAIRED, "not paired")
         var awake = if (patiently) null else radio.keepAwake(SESSION_MS)
         val pending = PendingChanges(delays, radio::keepAwake)
-        val guard = PrivacyGuard()
-        val choices = preferences.observeChoices { kind, isTighter -> if (isTighter) guard.tighten(kind) }
+        val channel = PermittedChannel(link)
         var observing: AutoCloseable? = null
         try {
             link.connect(patiently)
             attempt.isWaiting = false
             if (awake == null) awake = radio.keepAwake(SESSION_MS)
             _state.value = if (byUser && !isPaired) State.PAIRING else State.SYNCING
-            val client = LinkClient(link, data)
+            val client = LinkClient(channel, data)
             val report = withTimeoutOrNull(SESSION_MS) {
                 if (byUser) link.bond()
                 _state.value = State.SYNCING
                 link.open()
-                guard.run { client.sync(first) { observing = changes.observe(pending) } }
+                channel.transfer { client.sync(first) { observing = changes.observe(pending) } }
             } ?: throw SyncException(SyncProblem.INTERRUPTED, "sync took too long")
             currentCoroutineContext().ensureActive()
             attempt.pairing.synced(System.currentTimeMillis(), report.notSent, live = observing != null)
@@ -220,21 +242,19 @@ class BolideSync internal constructor(
             link.rest()
             _state.value = State.LIVE
             awake.close()
-            stayLive(client, pending, guard, attempt, report)
+            stayLive(client, pending, channel, attempt, report)
             syncedAt = null // The watch may come back at any moment.
             return elapsed() - since
         } catch (e: SecurityException) { // The permission was just taken away.
             throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")
         } finally {
-            releaseEach(
-                { link.close() }, { choices.close() }, { observing?.close() }, { pending.close() }, { awake?.close() }
-            )
+            releaseEach({ link.close() }, { observing?.close() }, { pending.close() }, { awake?.close() })
         }
     }
 
     /** Sends each change until the connection ends, which is no failure: the watch left or stopped asking for it. */
     private suspend fun stayLive(
-        client: LinkClient, pending: PendingChanges, guard: PrivacyGuard, attempt: Attempt, first: LinkReport
+        client: LinkClient, pending: PendingChanges, channel: PermittedChannel, attempt: Attempt, first: LinkReport
     ) {
         var notSent = first.notSent
         pending.afterSending(first)
@@ -246,7 +266,7 @@ class BolideSync internal constructor(
                 } ?: return
                 val report = radio.keepAwake(SESSION_MS).use {
                     pending.taken()
-                    withTimeoutOrNull(SESSION_MS) { guard.run { client.update(kinds) } }
+                    withTimeoutOrNull(SESSION_MS) { channel.transfer { client.update(kinds) } }
                 } ?: return
                 pending.afterSending(report)
                 if (report.sent.isEmpty() && report.notSent == notSent) continue

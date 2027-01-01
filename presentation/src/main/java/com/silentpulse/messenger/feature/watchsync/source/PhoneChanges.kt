@@ -72,7 +72,7 @@ class AndroidPhoneChanges @Inject constructor(
             }
         }
 
-        private val choices = preferences.observeChoices { kind, _ ->
+        private val choices = preferences.observeChoices { kind ->
             follow(kind)
             listener.onChange(kind, PhoneChanges.Pace.AT_ONCE)
         }

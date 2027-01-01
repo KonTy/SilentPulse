@@ -3,6 +3,7 @@ package com.silentpulse.messenger.feature.watchsync
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class WatchSyncPreferencesTest {
@@ -21,8 +22,8 @@ class WatchSyncPreferencesTest {
 
     @Test
     fun `only the user's choices are told, until closed`() {
-        val told = ArrayList<Pair<DataKind, Boolean>>()
-        val observing = preferences.observeChoices { kind, isTighter -> told += kind to isTighter }
+        val told = ArrayList<DataKind>()
+        val observing = preferences.observeChoices { told += it }
         preferences.setSends(DataKind.CALENDAR, true)
         preferences.setSends(DataKind.CALENDAR, true)
         preferences.excludedApps = setOf("bank")
@@ -32,13 +33,48 @@ class WatchSyncPreferencesTest {
         preferences.setSends(DataKind.CALENDAR, false)
         preferences.bolidePairing.synced(5, emptySet(), live = true)
         val shown = DataKind.NOTIFICATIONS
-        assertEquals(listOf(DataKind.CALENDAR to false, shown to true, shown to true, shown to false, shown to true,
-            DataKind.CALENDAR to true), told)
+        assertEquals(listOf(DataKind.CALENDAR, shown, shown, shown, shown, DataKind.CALENDAR), told)
         assertTrue(preferences.bolideLive)
         observing.close()
         preferences.hideText = false
         assertEquals(6, told.size)
         assertTrue(memory.listeners.isEmpty())
+    }
+
+    @Test
+    fun `a permit ends with every choice to send less, and with no other`() {
+        preferences.excludedApps = setOf("bank")
+        fun ends(choose: () -> Unit): Boolean {
+            val permit = preferences.privacy.permit()
+            assertEquals(1, permit.ifValid { 1 })
+            choose()
+            return permit.ifValid { 1 } == null
+        }
+        assertFalse(ends { DataKind.values().forEach { preferences.setSends(it, true) } })
+        assertFalse(ends { preferences.excludedApps = emptySet() })
+        assertFalse(ends { preferences.hideText = false })
+        assertFalse(ends { preferences.bolideEnabled = true })
+        for (kind in DataKind.values()) assertTrue(ends { preferences.setSends(kind, false) })
+        assertTrue(ends { preferences.excludedApps = setOf("chat") })
+        assertTrue(ends { preferences.hideText = true })
+        assertTrue(ends { preferences.bolideEnabled = false })
+        assertTrue(ends { preferences.garminEnabled = false })
+    }
+
+    @Test
+    fun `no write comes after the choice, whatever the timing`() {
+        repeat(300) {
+            val permit = preferences.privacy.permit()
+            val chosen = AtomicBoolean()
+            val wroteAfter = AtomicBoolean()
+            val writer = thread {
+                while (permit.ifValid { if (chosen.get()) wroteAfter.set(true) } != null) Unit
+            }
+            preferences.hideText = true
+            chosen.set(true)
+            writer.join()
+            assertFalse(wroteAfter.get())
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.silentpulse.messenger.feature.watchsync.garmin
 
+import com.silentpulse.messenger.feature.watchsync.PrivacyGate
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,6 +21,7 @@ internal class GarminHost(
     private val key: ByteArray,
     private val radio: GarminRadio,
     private val delivered: DeliveredItems,
+    private val privacy: PrivacyGate,
     private val limits: Limits = Limits(),
     private val readItems: suspend () -> GarminItems.Snapshot,
     private val onWaiting: () -> Unit,
@@ -37,6 +39,8 @@ internal class GarminHost(
         var sending: Job? = null
         var waitingRead: Read? = null
         var notSent = emptySet<DataKind>()
+        /** Of what is offered. */
+        var permit: PrivacyGate.Permit? = null
         /** Told to disconnect, and refused everything until it has. */
         var dropped = false
 
@@ -60,6 +64,7 @@ internal class GarminHost(
 
     /** Returns only when the radio does not work. The radio is closed in every case. */
     suspend fun run() {
+        val watching = privacy.observe(::dropAll)
         try {
             coroutineScope {
                 scope = this
@@ -74,12 +79,13 @@ internal class GarminHost(
         } catch (e: SecurityException) { // The permission was just taken away.
             Timber.w("garmin host: not allowed")
         } finally {
+            watching.close()
             radio.close()
         }
     }
 
     /** What was read before may no longer be sent. The watches come back and get what may be. */
-    fun dropAll() = post { connections.values.filterNot { it.dropped }.forEach(::drop) }
+    private fun dropAll() = post { connections.values.filterNot { it.dropped }.forEach(::drop) }
 
     override fun onServiceAdded(ok: Boolean) = post {
         if (!ok) throw RadioFailed("service not added")
@@ -144,11 +150,13 @@ internal class GarminHost(
     /** Away from the events, so that a slow phone holds up only this connection's answer. */
     private fun read(connection: Connection) {
         connection.reading = scope.launch {
+            val permit = privacy.permit()
             val snapshot = readItems()
             val job = coroutineContext.job
             post {
                 if (connection.reading !== job) return@post
                 connection.reading = null
+                connection.permit = permit
                 connection.notSent = snapshot.notSent
                 connection.session.offer(snapshot.items)
                 connection.waitingRead?.let { answer(connection, it) }
@@ -161,21 +169,27 @@ internal class GarminHost(
     private fun answer(connection: Connection, read: Read) {
         val reply = connection.session.reply
         val value = if (read.offset <= reply.size) reply.copyOfRange(read.offset, reply.size) else null
-        radio.respond(connection.peer, read.requestId, value, read.offset)
+        val permit = connection.permit ?: return radio.respond(connection.peer, read.requestId, value, read.offset)
+        if (permit.ifValid { radio.respond(connection.peer, read.requestId, value, read.offset) } == null) {
+            radio.respond(connection.peer, read.requestId, null)
+            drop(connection)
+        }
     }
 
     private fun reportIfDone(connection: Connection) {
-        if (connection.session.takeCompletion()) onSynced(connection.notSent)
+        if (!connection.dropped && connection.session.takeCompletion()) onSynced(connection.notSent)
     }
 
     /** One notification at a time; the next follows once this one is sent. */
     private fun sendPart(connection: Connection) {
         if (!connection.subscribed) return
         val part = connection.session.nextPart() ?: return
+        val permit = connection.permit ?: return
         connection.sending = after(limits.sendMs) { timer ->
             if (connection.sending === timer) drop(connection)
         }
-        if (radio.notify(connection.peer, part)) connection.session.partAccepted() else drop(connection)
+        val accepted = permit.ifValid { radio.notify(connection.peer, part) } == true
+        if (accepted) connection.session.partAccepted() else drop(connection)
     }
 
     /**

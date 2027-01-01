@@ -43,7 +43,7 @@ class GarminHostTest {
         limits: GarminHost.Limits = GarminHost.Limits(),
         read: suspend () -> GarminItems.Snapshot = { GarminItems.read(data, now, TimeZone.getDefault()) }
     ) = scope.launch {
-        GarminHost(key, radio, preferences.garminPairing!!, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
+        GarminHost(key, radio, preferences.garminPairing!!, preferences.privacy, limits, read, onWaiting = {}, onSynced = { synced.put(it) }).run()
     }.also { radio.started() }
 
     private fun eventually(what: String, check: () -> Boolean) {
@@ -205,6 +205,28 @@ class GarminHostTest {
     }
 
     @Test
+    fun `no part follows a choice to send less, even when it was asked for before`() {
+        host()
+        val watch = Watch("a")
+        watch.hello()
+        watch.subscribe()
+        watch.readReply()
+        watch.fetch(0)
+        radio.blockNextAnswer()
+        scope.launch { radio.listener.onRead("b", radio.nextRequest(), 0) }
+        eventually("busy") { radio.blocked }
+        // Ahead of everything the choice adds to the queue
+        radio.listener.onSent("a", true)
+        radio.listener.onWrite("a", radio.nextRequest(), watch.fetchFrame(18))
+        val reply = watch.requestReply()
+        preferences.hideText = true
+        radio.unblock()
+        assertEquals("a", radio.disconnected.poll(5, TimeUnit.SECONDS))
+        assertNull(radio.answer(reply))
+        assertTrue(radio.parts.isEmpty())
+    }
+
+    @Test
     fun `a receipt under a former key does not count for the next watch`() {
         host()
         val former = Watch("a")
@@ -226,7 +248,7 @@ class GarminHostTest {
         })) {
             val broken = FakeRadio(answers = false)
             val job = scope.launch {
-                GarminHost(key, broken, preferences.garminPairing!!, GarminHost.Limits(startMs = 200), { error("") }, {}, {}).run()
+                GarminHost(key, broken, preferences.garminPairing!!, preferences.privacy, GarminHost.Limits(startMs = 200), { error("") }, {}, {}).run()
             }
             broken.opened.poll(5, TimeUnit.SECONDS)
             fail(broken)

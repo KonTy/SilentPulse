@@ -134,7 +134,8 @@ internal object NotificationSelection {
                     title = it.title.limit(MAX_TITLE),
                     text = if (hideText) "" else it.text.limit(MAX_TEXT),
                     timeMs = it.timeMs,
-                    silent = it.silent
+                    silent = it.silent,
+                    content = 31 * it.title.hashCode() + it.text.hashCode()
                 )
             }
             .toList()

@@ -98,16 +98,32 @@ class PendingChangesTest {
         val contacts = setOf(DataKind.CONTACTS)
         val refused = LinkReport(null, emptySet(), contacts, contacts)
         val start = System.nanoTime()
-        repeat(3) {
+        repeat(4) {
             pending.afterSending(refused)
-            assertEquals(contacts, withTimeoutOrNull(3_000) { pending.next() })
+            assertEquals(contacts, withTimeoutOrNull(5_000) { pending.next() })
         }
-        assertTrue(ms(start) >= 20 + 100 + 500 - 3)
+        assertTrue(ms(start) >= 20 + 100 + 500 + 2_500 - 4)
         pending.afterSending(refused)
         assertNull(withTimeoutOrNull(150) { pending.next() })
         assertEquals(0, awake)
+        pending.onChange(DataKind.CONTACTS, Pace.AT_ONCE)
+        assertEquals("a change is always worth a try", contacts, withTimeoutOrNull(1_000) { pending.next() })
         pending.afterSending(LinkReport(null, contacts, emptySet()))
         pending.afterSending(refused)
         assertEquals(contacts, withTimeoutOrNull(1_000) { pending.next() })
+    }
+
+    @Test
+    fun `notifications that could not be read go along with the next batch when the retries are over`() = runBlocking {
+        val kind = setOf(DataKind.NOTIFICATIONS)
+        val unread = LinkReport(null, emptySet(), kind)
+        repeat(4) {
+            pending.afterSending(unread)
+            assertEquals(kind, withTimeoutOrNull(5_000) { pending.next() })
+        }
+        pending.afterSending(unread)
+        assertNull(withTimeoutOrNull(100) { pending.next() })
+        pending.onChange(DataKind.CALENDAR, Pace.AT_ONCE)
+        assertEquals(listOf(DataKind.CALENDAR, DataKind.NOTIFICATIONS), withTimeoutOrNull(1_000) { pending.next() }?.toList())
     }
 }

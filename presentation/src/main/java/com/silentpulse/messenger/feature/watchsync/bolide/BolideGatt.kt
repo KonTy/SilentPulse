@@ -13,11 +13,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.IntentCompat
+import com.silentpulse.messenger.feature.watchsync.PrivacyGate
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.releaseEach
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -163,14 +166,16 @@ internal class BolideGatt(private val context: Context, private val device: Blue
     }
 
     @Suppress("DEPRECATION") // The replacements need Android 13.
-    override suspend fun send(message: ByteArray) {
+    override suspend fun send(message: ByteArray, permit: PrivacyGate.Permit) {
         val gatt = checkNotNull(gatt)
         val outlet = checkNotNull(outlet)
         for (frame in LinkFrames.split(message, minOf(mtu - WRITE_HEADER, MAX_VALUE))) {
             step(Step.WRITE) {
-                outlet.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                outlet.value = frame
-                gatt.writeCharacteristic(outlet)
+                permit.ifValid {
+                    outlet.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    outlet.value = frame
+                    gatt.writeCharacteristic(outlet)
+                } ?: throw permit.tightened()
             }
         }
     }
@@ -188,6 +193,7 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         problem: SyncProblem = SyncProblem.INTERRUPTED,
         start: () -> Boolean
     ) {
+        currentCoroutineContext().ensureActive()
         val waiting = Pending(step)
         pending = waiting
         if (lost) throw SyncException(SyncProblem.INTERRUPTED, "already disconnected")

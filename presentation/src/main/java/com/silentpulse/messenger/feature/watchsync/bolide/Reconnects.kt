@@ -1,10 +1,12 @@
 package com.silentpulse.messenger.feature.watchsync.bolide
 
+import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
+
 /**
- * How long to leave a live watch alone after its connection broke. Shared by everything that connects, so a
- * watch that keeps failing cannot keep the phone busy, however it fails and whoever noticed it.
+ * How long to leave a live watch alone after its connection broke. Kept with the watch, so one that keeps
+ * failing cannot keep the phone busy, however it fails, whoever noticed it and however often the app restarts.
  */
-internal class Reconnects(private val elapsed: () -> Long) {
+internal class Reconnects(private val watch: WatchSyncPreferences.BolidePairing, private val now: () -> Long) {
 
     private companion object {
         /** A connection that lasted this long was a good one. */
@@ -18,33 +20,30 @@ internal class Reconnects(private val elapsed: () -> Long) {
         const val AWAY_MS = 10 * 60_000L
     }
 
-    private var broken = 0
-    private var brokenAt = 0L
-
     /** The quick tries are used up. */
-    @get:Synchronized
-    val isSlow get() = broken > QUICK
-
-    /** The pause before the next connection, after one that stayed live for [liveMs]. */
-    @Synchronized
-    fun pauseAfter(liveMs: Long): Long {
-        brokenAt = elapsed()
-        if (liveMs >= STABLE_MS) {
-            broken = 0
-            return 0
-        }
-        broken++
-        return if (!isSlow) FIRST_MS shl broken - 1
-        else minOf(SLOW_MS shl minOf(broken - QUICK - 1, 3), SLOWEST_MS)
-    }
+    val isSlow get() = watch.breaks.count > QUICK
 
     /** Whether a watch that appears may cut a pause short. */
-    @Synchronized
-    fun allowsAppearance() = broken == 0 || elapsed() - brokenAt >= AWAY_MS
+    val allowsAppearance get() = watch.breaks.let { it.count == 0 || now() - it.lastAt >= AWAY_MS }
 
-    /** The user asked for it. */
-    @Synchronized
+    fun ended(liveMs: Long) {
+        watch.breaks = if (liveMs >= STABLE_MS) WatchSyncPreferences.Breaks()
+        else WatchSyncPreferences.Breaks(watch.breaks.count + 1, now())
+    }
+
+    /** The user asked for a connection. */
     fun reset() {
-        broken = 0
+        if (watch.breaks.count > 0) watch.breaks = WatchSyncPreferences.Breaks()
+    }
+
+    /** Before the next connection. */
+    fun pauseLeft(): Long {
+        val (count, lastAt) = watch.breaks
+        val pause = when {
+            count == 0 -> 0
+            count <= QUICK -> FIRST_MS shl count - 1
+            else -> minOf(SLOW_MS shl minOf(count - QUICK - 1, 3), SLOWEST_MS)
+        }
+        return (lastAt + pause - now()).coerceIn(0, pause) // The clock may have been changed.
     }
 }

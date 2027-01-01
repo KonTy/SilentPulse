@@ -38,6 +38,7 @@ import com.silentpulse.messenger.feature.watchsync.source.ContactSource
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.NotificationSource
 import dagger.android.AndroidInjection
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -47,8 +48,7 @@ import javax.inject.Inject
 class WatchSyncActivity : QkThemedActivity() {
 
     private companion object {
-        const val FINISHING = "finishing"
-        const val WAS_PAIRED = "was_paired"
+        const val SETUP = "setup"
         const val MICROCORE = "com.microcore.microcore"
     }
 
@@ -75,22 +75,12 @@ class WatchSyncActivity : QkThemedActivity() {
     private val apps: PreferenceView by lazy { findViewById(R.id.apps) }
     private val hideText: PreferenceView by lazy { findViewById(R.id.hideText) }
 
-    private var searching = false
-    private var searchSince = 0L
-    /** What to do next, when the setup did not get as far as a sync. */
-    private var setupProblem: Int? = null
-    /** From choosing a watch until it has synced once. */
-    private var finishing = false
-    private var wasPaired = false
+    private lateinit var setup: WatchSetup
+    private var retry: Job? = null
 
     private val bolidePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (bluetooth.canConnect) {
-            nextStep()
-        } else {
-            setupProblem = R.string.watch_sync_problem_permission
-            render()
-            showDenied()
-        }
+        setup.promptAnswered()
+        if (!bluetooth.canConnect) showDenied()
     }
     private val garminPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (bluetooth.canAdvertise) setGarmin(true) else showDenied()
@@ -102,25 +92,46 @@ class WatchSyncActivity : QkThemedActivity() {
         permissionAnswered(DataKind.CONTACTS)
     }
     private val bluetoothSwitch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (bluetooth.isOn) {
-            nextStep()
-        } else {
-            setupProblem = R.string.watch_sync_problem_bluetooth_off
-            render()
-        }
+        setup.promptAnswered()
     }
     private val watchDialog = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        val picked = it.data
-        when {
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.O -> Unit
-            it.resultCode == RESULT_OK && picked != null -> {
-                searching = false
-                presence.chosen(picked)?.let(::useWatch)
+        val picked = it.data?.takeIf { _ -> it.resultCode == RESULT_OK }
+        val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) picked?.let(presence::chosen) else null
+        if (device != null) useWatch(device)
+        else setup.onNothingChosen(byUser = it.resultCode != CompanionDeviceManager.RESULT_DISCOVERY_TIMEOUT)
+    }
+
+    private val setupScreen = object : WatchSetup.Screen {
+        override val isAllowed get() = bluetooth.canConnect
+        override val isOn get() = bluetooth.isOn
+
+        override fun askPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                bolidePermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
             }
-            it.resultCode == CompanionDeviceManager.RESULT_DISCOVERY_TIMEOUT -> searchFailed("timeout")
-            else -> searchFailed("canceled")
         }
-        render()
+
+        override fun askBluetooth() = bluetoothSwitch.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+
+        override fun search(search: Int) {
+            if (presence.canChoose && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) searchWatch(search)
+            else choosePairedDevice(search)
+        }
+
+        override fun sync() = bolideSync.start(BolideSync.Trigger.USER)
+
+        override fun retryAfter(ms: Long?) {
+            retry?.cancel()
+            retry = ms?.let {
+                lifecycleScope.launch {
+                    delay(it)
+                    // Not behind the user's back; onStart goes on
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) setup.retry()
+                }
+            }
+        }
+
+        override fun show() = render()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,13 +140,14 @@ class WatchSyncActivity : QkThemedActivity() {
         setContentView(R.layout.watch_sync_activity)
         title = getString(R.string.watch_sync_title)
         showBackButton(true)
-        finishing = savedInstanceState?.getBoolean(FINISHING) == true
-        wasPaired = savedInstanceState?.getBoolean(WAS_PAIRED) == true
+        @Suppress("DEPRECATION") // The replacement needs Android 13.
+        val saved = savedInstanceState?.getSerializable(SETUP) as? WatchSetup.State
+        setup = WatchSetup(setupScreen, SystemClock::elapsedRealtime, saved)
 
-        setUp.setOnClickListener { nextStep() }
+        setUp.setOnClickListener { begin(WatchSetup.Action.FIND_WATCH) }
         bolide.setOnClickListener { setBolide(!settings.bolideEnabled) }
         watch.setOnClickListener { showWatchMenu() }
-        syncNow.setOnClickListener { nextStep() }
+        syncNow.setOnClickListener { begin(WatchSetup.Action.SYNC) }
         garmin.setOnClickListener { if (settings.garminEnabled) setGarmin(false) else enableGarmin() }
         garminKey.setOnClickListener { showKeyDialog() }
         DataKind.values().forEach { kind -> row(kind).setOnClickListener { toggle(kind) } }
@@ -151,25 +163,20 @@ class WatchSyncActivity : QkThemedActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(FINISHING, finishing)
-        outState.putBoolean(WAS_PAIRED, wasPaired)
+        outState.putSerializable(SETUP, setup.state)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        setup.retry()
+    }
+
+    private fun begin(action: WatchSetup.Action) {
+        if (bluetooth.supported) setup.begin(action) else showLong(R.string.watch_sync_unsupported)
     }
 
     /** Lasts while Bluetooth is off, when Android does not tell who is paired. */
     private val isSetUp get() = settings.watch != null && (settings.bolideLastSync != 0L || bolideSync.isPaired)
-
-    private fun nextStep() {
-        setupProblem = null
-        if (!bluetooth.supported) return showLong(R.string.watch_sync_unsupported)
-        when (WatchSetup.next(bluetooth.canConnect, bluetooth.isOn, isSetUp)) {
-            WatchSetup.Step.ALLOW -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                bolidePermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
-            }
-            WatchSetup.Step.SWITCH_ON -> bluetoothSwitch.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-            WatchSetup.Step.FIND_WATCH -> findWatch()
-            WatchSetup.Step.SYNC -> bolideSync.start(BolideSync.Trigger.USER)
-        }
-    }
 
     private fun setBolide(on: Boolean) {
         settings.bolideEnabled = on
@@ -191,55 +198,30 @@ class WatchSyncActivity : QkThemedActivity() {
         if (on && settings.garminKey == null) showKeyDialog()
     }
 
-    private fun findWatch() {
-        if (presence.canChoose && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            searchSince = SystemClock.elapsedRealtime()
-            searchWatch()
-        } else {
-            choosePairedDevice()
-        }
-    }
-
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun searchWatch() {
-        searching = true
-        render()
+    private fun searchWatch(search: Int) =
         presence.choose(this, object : CompanionDeviceManager.Callback() {
             @Deprecated("Android 13 and later still call it")
-            override fun onDeviceFound(chooser: IntentSender) =
-                watchDialog.launch(IntentSenderRequest.Builder(chooser).build())
-
-            override fun onFailure(error: CharSequence?) = searchFailed(error?.toString().orEmpty())
-        })
-    }
-
-    @RequiresApi(Build.VERSION_CODES.O)
-    private fun searchFailed(reason: String) {
-        if (!searching) return
-        if (WatchSetup.searchesAgain(reason, SystemClock.elapsedRealtime() - searchSince)) {
-            lifecycleScope.launch {
-                delay(WatchSetup.SEARCH_PAUSE_MS)
-                // Not behind the user's back
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) searchWatch() else searchEnded()
+            override fun onDeviceFound(chooser: IntentSender) {
+                if (!isDestroyed && setup.onList(search)) {
+                    watchDialog.launch(IntentSenderRequest.Builder(chooser).build())
+                }
             }
-        } else {
-            searchEnded()
-        }
-    }
 
-    private fun searchEnded() {
-        searching = false
-        setupProblem = R.string.watch_sync_pair_failed
-        render()
-    }
+            override fun onFailure(error: CharSequence?) {
+                if (isDestroyed) return
+                val reason = error.toString()
+                val byUser = reason.contains("reject", ignoreCase = true) || reason.contains("cancel", ignoreCase = true)
+                setup.onSearchFailed(search, byUser)
+            }
+        })
 
     /** For phones without Android's own search. */
     @SuppressLint("MissingPermission") // The switch above this row asked for it.
-    private fun choosePairedDevice() {
+    private fun choosePairedDevice(search: Int) {
         val devices = bluetooth.adapter?.bondedDevices.orEmpty().toList()
         if (devices.isEmpty()) {
-            setupProblem = R.string.watch_sync_pair_in_android
-            render()
+            setup.onNotPairedInAndroid()
             open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             return
         }
@@ -247,19 +229,18 @@ class WatchSyncActivity : QkThemedActivity() {
             .setTitle(R.string.watch_sync_pair)
             .setItems(devices.map { it.name ?: it.address }.toTypedArray()) { _, index -> useWatch(devices[index]) }
             .setNeutralButton(R.string.watch_sync_not_listed) { _, _ ->
-                setupProblem = R.string.watch_sync_pair_in_android
-                render()
+                setup.onNotPairedInAndroid()
                 open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             }
-            .setNegativeButton(R.string.button_cancel, null)
+            .setNegativeButton(R.string.button_cancel) { _, _ -> setup.onSearchFailed(search, byUser = true) }
+            .setOnCancelListener { setup.onSearchFailed(search, byUser = true) }
             .show()
     }
 
     @SuppressLint("MissingPermission")
     private fun useWatch(device: BluetoothDevice) {
+        setup.onChosen(wasPaired = bluetooth.canConnect && device.bondState == BluetoothDevice.BOND_BONDED)
         if (!bluetooth.canConnect) return
-        finishing = true
-        wasPaired = device.bondState == BluetoothDevice.BOND_BONDED
         settings.bolideEnabled = true
         bolideSync.stop() // It may be connected to this very watch.
         manager.setWatch(WatchSyncPreferences.Watch(device.address, device.name ?: getString(R.string.watch_sync_bolide)))
@@ -272,8 +253,7 @@ class WatchSyncActivity : QkThemedActivity() {
             .setTitle(settings.watch?.name)
             .setItems(options) { _, index ->
                 if (index == 0) {
-                    setupProblem = null
-                    if (bluetooth.canConnect && bluetooth.isOn) findWatch() else nextStep()
+                    begin(WatchSetup.Action.FIND_WATCH)
                 } else {
                     manager.removeWatch()
                     showLong(R.string.watch_sync_removed)
@@ -380,8 +360,8 @@ class WatchSyncActivity : QkThemedActivity() {
     private fun render() {
         val state = bolideSync.state.value
         val chosen = settings.watch
-        val isSetUp = isSetUp && !(finishing && state == BolideSync.State.PAIRING)
-        val isFree = !searching && (state == BolideSync.State.IDLE || state == BolideSync.State.WAITING)
+        val isSetUp = isSetUp && !(setup.state.isFinishing && state == BolideSync.State.PAIRING)
+        val isFree = !setup.state.isSearching && (state == BolideSync.State.IDLE || state == BolideSync.State.WAITING)
 
         guide.isVisible = !isSetUp
         guideShared.isVisible = hasMicrocore
@@ -394,12 +374,12 @@ class WatchSyncActivity : QkThemedActivity() {
         watch.isVisible = isSetUp && settings.bolideEnabled
         watch.title = chosen?.name
         watch.summary = when {
-            searching -> getString(R.string.watch_sync_searching)
-            else -> setupProblem?.let(::getString) ?: bolideStatus(state)
+            setup.state.isSearching -> getString(R.string.watch_sync_searching)
+            else -> setup.state.problem?.let { getString(it.text) } ?: bolideStatus(state)
         }
         syncNow.isVisible = isSetUp && settings.bolideEnabled
         syncNow.isEnabled = isFree
-        if (finishing && settings.bolideLastSync != 0L) showConnected()
+        if (setup.state.isFinishing && settings.bolideLastSync != 0L) showConnected()
 
         garmin.checkbox.isChecked = settings.garminEnabled
         garmin.summary = garminStatus()
@@ -432,17 +412,16 @@ class WatchSyncActivity : QkThemedActivity() {
     }
 
     private fun setupStatus(state: BolideSync.State): String = when {
-        searching -> getString(R.string.watch_sync_searching)
+        setup.state.isSearching -> getString(R.string.watch_sync_searching)
         state == BolideSync.State.CONNECTING || state == BolideSync.State.PAIRING ||
             state == BolideSync.State.SYNCING ->
             bolideStatus(state)
-        setupProblem != null -> getString(setupProblem!!)
-        settings.watch != null -> settings.bolideProblem?.let { getString(it.text) }.orEmpty()
-        else -> ""
+        else -> (setup.state.problem?.text ?: settings.bolideProblem?.text)?.let(::getString).orEmpty()
     }
 
     private fun showConnected() {
-        finishing = false
+        val wasPaired = setup.state.wasPaired
+        setup.onFinished()
         AlertDialog.Builder(this)
             .setTitle(R.string.watch_sync_connected_title)
             .setMessage(listOfNotNull(
@@ -503,6 +482,14 @@ class WatchSyncActivity : QkThemedActivity() {
         R.string.watch_sync_last,
         DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
     )
+
+    private val WatchSetup.Problem.text
+        get() = when (this) {
+            WatchSetup.Problem.NOT_ALLOWED -> R.string.watch_sync_problem_permission
+            WatchSetup.Problem.BLUETOOTH_OFF -> R.string.watch_sync_problem_bluetooth_off
+            WatchSetup.Problem.NOT_CHOSEN -> R.string.watch_sync_pair_failed
+            WatchSetup.Problem.NOT_PAIRED_IN_ANDROID -> R.string.watch_sync_pair_in_android
+        }
 
     private val SyncProblem.text
         get() = when (this) {

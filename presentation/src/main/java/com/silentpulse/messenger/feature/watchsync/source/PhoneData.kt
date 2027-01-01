@@ -18,7 +18,9 @@ data class PhoneNotification(
     val title: String,
     val text: String,
     val timeMs: Long,
-    val silent: Boolean
+    val silent: Boolean,
+    /** Differs when what it says does, also where the user hides that. Stays on the phone. */
+    val content: Int = 0
 )
 
 /** All-day events start and end at midnight UTC. */

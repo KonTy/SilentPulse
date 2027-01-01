@@ -7,6 +7,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Collects changes until each kind has been quiet for a moment, but not for longer than its limit.
+ * A kind stays here until the watch holds what the phone has now.
  * The phone is kept awake only for notifications and the user's choices; the rest can wait for it to wake up.
  */
 internal class PendingChanges(
@@ -16,8 +17,9 @@ internal class PendingChanges(
 
     private companion object {
         const val AWAKE_MS = 10_000L
-        /** After this many refusals the watch gets the set again only when it changed. */
-        const val RETRIES = 3
+        /** After this many failures a kind waits for a change. */
+        const val RETRIES = 4
+        const val NO_TIMER = Long.MAX_VALUE
     }
 
     class Delay(val quietMs: Long, val limitMs: Long)
@@ -27,14 +29,14 @@ internal class PendingChanges(
         val busyNotifications: Delay = Delay(60_000, 300_000),
         val others: Delay = Delay(30_000, 120_000),
         /** Grows fivefold each time. */
-        val retryMs: Long = 60_000
+        val retryMs: Long = 15_000
     )
 
     private class Due(val at: Long, val limit: Long, val isQuick: Boolean)
 
     private val due = HashMap<DataKind, Due>()
     private val changed = Channel<Unit>(Channel.CONFLATED)
-    private val refusals = HashMap<DataKind, Int>()
+    private val failures = HashMap<DataKind, Int>()
     private var awake: AutoCloseable? = null
     /** Keeps the phone awake for what [next] returned last. */
     private var handedOver: AutoCloseable? = null
@@ -60,17 +62,16 @@ internal class PendingChanges(
         changed.trySend(Unit)
     }
 
-    /** What the watch refused is offered again later, a few times. */
+    /** What could not be read or was refused is tried again later and later. */
     @Synchronized
     fun afterSending(report: LinkReport) {
-        refusals -= report.sent
-        for (kind in report.refused.filter { it !in due }) {
-            val count = refusals[kind] ?: 0
-            if (count == RETRIES) continue
-            refusals[kind] = count + 1
+        failures.keys.retainAll(report.notSent)
+        for (kind in report.notSent.filter { it !in due }) {
+            val count = failures[kind] ?: 0
+            failures[kind] = count + 1
             var delayMs = delays.retryMs
             repeat(count) { delayMs *= 5 }
-            val at = now() + delayMs
+            val at = if (count < RETRIES) now() + delayMs else NO_TIMER
             due[kind] = Due(at, at, isQuick = false)
         }
     }
@@ -86,7 +87,7 @@ internal class PendingChanges(
         while (true) {
             val waitMs = synchronized(this) {
                 if (reconnect) return null
-                val wait = due.values.minOfOrNull { it.at }?.minus(now())
+                val wait = due.values.minOfOrNull { it.at }?.takeIf { it != NO_TIMER }?.minus(now())
                 if (wait != null && wait <= 0) return take()
                 wait
             }
@@ -97,7 +98,10 @@ internal class PendingChanges(
     /** The earliest first. Takes waiting notifications along, as the phone is awake for them anyway. */
     private fun take(): Set<DataKind> {
         val now = now()
-        val kinds = due.entries.filter { (kind, due) -> due.at <= now || kind == DataKind.NOTIFICATIONS && due.isQuick }
+        val kinds = due.entries
+            .filter { (kind, due) ->
+                due.at <= now || kind == DataKind.NOTIFICATIONS && (due.isQuick || due.at == NO_TIMER)
+            }
             .sortedBy { it.value.at }.mapTo(LinkedHashSet()) { it.key }
         due -= kinds
         handedOver?.close()

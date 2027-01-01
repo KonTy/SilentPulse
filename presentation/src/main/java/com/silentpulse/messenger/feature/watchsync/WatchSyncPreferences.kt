@@ -31,21 +31,15 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
         awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    /**
-     * Calls [onChange] with the kind whose choices the user changed, and whether less of it may be sent
-     * than before, until what it returns is closed.
-     */
-    fun observeChoices(onChange: (kind: DataKind, isTighter: Boolean) -> Unit): AutoCloseable {
-        var excluded = excludedApps
+    /** Every choice to send less goes through this. */
+    val privacy = PrivacyGate()
+
+    /** Calls [onChange] with the kind whose choices the user changed, until what it returns is closed. */
+    fun observeChoices(onChange: (DataKind) -> Unit): AutoCloseable {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                EXCLUDED_APPS -> {
-                    val before = excluded
-                    excluded = excludedApps
-                    onChange(DataKind.NOTIFICATIONS, !before.containsAll(excluded))
-                }
-                HIDE_TEXT -> onChange(DataKind.NOTIFICATIONS, hideText)
-                else -> DataKind.values().firstOrNull { sendKey(it) == key }?.let { onChange(it, !sends(it)) }
+                EXCLUDED_APPS, HIDE_TEXT -> onChange(DataKind.NOTIFICATIONS)
+                else -> DataKind.values().firstOrNull { sendKey(it) == key }?.let(onChange)
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
@@ -56,7 +50,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     var bolideEnabled: Boolean
         get() = preferences.getBoolean("bolide_enabled", false)
-        set(value) = edit { putBoolean("bolide_enabled", value) }
+        set(value) = choose(null, isTighter = !value) { putBoolean("bolide_enabled", value) }
 
     var watch: Watch?
         get() = preferences.getString("bolide_address", null)?.let { address ->
@@ -71,6 +65,8 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
                 remove("bolide_live")
                 remove("bolide_problem")
                 remove("bolide_not_sent")
+                remove("bolide_breaks")
+                remove("bolide_broke_at")
             }
         }
 
@@ -92,6 +88,9 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
     /** What the last sync left out because it could not be read or the watch refused it. */
     val bolideNotSent: Set<DataKind> get() = kinds("bolide_not_sent")
 
+    /** How often a live connection broke in a row, and when it last did. */
+    data class Breaks(val count: Int = 0, val lastAt: Long = 0)
+
     /** Once another watch is chosen, what this one still reports is dropped. */
     inner class BolidePairing internal constructor() {
         fun synced(time: Long, notSent: Set<DataKind>, live: Boolean = false) = save {
@@ -99,7 +98,15 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
             putBoolean("bolide_live", live)
             putStringSet("bolide_not_sent", notSent.mapTo(HashSet()) { it.name })
             remove("bolide_problem")
+            if (!live) remove("bolide_breaks")
         }
+
+        var breaks: Breaks
+            get() = Breaks(preferences.getInt("bolide_breaks", 0), preferences.getLong("bolide_broke_at", 0))
+            set(value) = save {
+                putInt("bolide_breaks", value.count)
+                putLong("bolide_broke_at", value.lastAt)
+            }
 
         fun failed(problem: SyncProblem) = save { putString("bolide_problem", problem.name) }
 
@@ -110,7 +117,7 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     var garminEnabled: Boolean
         get() = preferences.getBoolean("garmin_enabled", false)
-        set(value) = edit { putBoolean("garmin_enabled", value) }
+        set(value) = choose(null, isTighter = !value) { putBoolean("garmin_enabled", value) }
 
     val garminKey: ByteArray?
         get() = preferences.getString("garmin_key", null)?.let(GarminProtocol::parseKey)
@@ -175,22 +182,27 @@ class WatchSyncPreferences(private val preferences: SharedPreferences) {
 
     fun sends(kind: DataKind) = preferences.getBoolean(sendKey(kind), false)
 
-    fun setSends(kind: DataKind, on: Boolean) = edit { putBoolean(sendKey(kind), on) }
+    fun setSends(kind: DataKind, on: Boolean) = choose(kind, isTighter = !on) { putBoolean(sendKey(kind), on) }
 
     private fun sendKey(kind: DataKind) = "send_${kind.wireName}"
 
     var excludedApps: Set<String>
         get() = preferences.getStringSet(EXCLUDED_APPS, null).orEmpty().toSet()
-        set(value) = edit { putStringSet(EXCLUDED_APPS, value) }
+        set(value) = choose(DataKind.NOTIFICATIONS, isTighter = !excludedApps.containsAll(value)) {
+            putStringSet(EXCLUDED_APPS, value)
+        }
 
     var hideText: Boolean
         get() = preferences.getBoolean(HIDE_TEXT, false)
-        set(value) = edit { putBoolean(HIDE_TEXT, value) }
+        set(value) = choose(DataKind.NOTIFICATIONS, isTighter = value) { putBoolean(HIDE_TEXT, value) }
 
     private fun kinds(key: String): Set<DataKind> {
         val names = preferences.getStringSet(key, null).orEmpty()
         return DataKind.values().filterTo(LinkedHashSet()) { it.name in names }
     }
+
+    private fun choose(kind: DataKind?, isTighter: Boolean, change: SharedPreferences.Editor.() -> Unit) =
+        if (isTighter) privacy.tighten(kind) { edit(change) } else edit(change)
 
     private inline fun edit(change: SharedPreferences.Editor.() -> Unit) =
         preferences.edit().apply(change).apply()

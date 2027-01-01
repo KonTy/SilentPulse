@@ -5,6 +5,7 @@ import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.source.CalendarWindow
 import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneData
+import com.silentpulse.messenger.feature.watchsync.source.PhoneNotification
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.TimeZone
@@ -38,6 +39,7 @@ internal class LinkClient(
     private val notSent = LinkedHashSet<DataKind>()
     private val refused = LinkedHashSet<DataKind>()
     private var watchName: String? = null
+    private var shown = emptyMap<String, PhoneNotification>()
 
     /**
      * Sends everything once, [first] before the rest. [onLive] is called before anything is read if the
@@ -101,12 +103,21 @@ internal class LinkClient(
     }
 
     private suspend fun read(kind: DataKind): LinkSet? = when (kind) {
-        DataKind.NOTIFICATIONS -> data.notifications()?.let(LinkMessages::notifications)
+        DataKind.NOTIFICATIONS -> data.notifications()?.let { LinkMessages.notifications(steady(it)) }
         DataKind.CALENDAR -> {
             val window = CalendarWindow(now(), CALENDAR_FIRST_DAY, CALENDAR_DAYS, zone())
             data.calendar(window)?.let { LinkMessages.calendar(it, window.fromMs, window.toMs) }
         }
         DataKind.CONTACTS -> data.contacts()?.let(LinkMessages::contacts)
+    }
+
+    /** One that was only posted again keeps its time, or it would look changed and move up. */
+    private fun steady(notifications: List<PhoneNotification>): List<PhoneNotification> {
+        val steady = notifications.map { new ->
+            shown[new.id]?.takeIf { it.copy(timeMs = new.timeMs) == new } ?: new
+        }.sortedByDescending(PhoneNotification::timeMs)
+        shown = steady.associateBy(PhoneNotification::id)
+        return steady
     }
 
     /** True once the watch has stored the whole set. */

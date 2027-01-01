@@ -64,6 +64,25 @@ class LinkClientTest {
     }
 
     @Test
+    fun `a notification only posted again keeps its time and place`() = live { client ->
+        val old = PhoneNotification("old", "Chat", "Ann", "", now - 10, false, content = 1)
+        val new = PhoneNotification("new", "Chat", "Ben", "", now, false, content = 2)
+        val kind = setOf(DataKind.NOTIFICATIONS)
+        data.notifications = listOf(new, old)
+        client.update(kind)
+        data.notifications = listOf(old.copy(timeMs = now + 10), new)
+        assertTrue(client.update(kind).sent.isEmpty())
+        val other = PhoneNotification("other", "Mail", "Eve", "", now + 20, false, content = 3)
+        data.notifications = listOf(other, old.copy(timeMs = now + 15), new)
+        client.update(kind)
+        assertEquals(listOf("other", "new", "old"), watch.items("notifications").map { it["id"] })
+        // Another message whose text is hidden
+        data.notifications = listOf(old.copy(timeMs = now + 30, content = 4), other, new)
+        assertEquals(kind, client.update(kind).sent)
+        assertEquals("old", watch.items("notifications").first()["id"])
+    }
+
+    @Test
     fun `a live update that fails is tried again with the next one`() = live { client ->
         data.contacts = emptyList()
         watch.refuses = "contacts"

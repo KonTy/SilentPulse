@@ -1,6 +1,7 @@
 package com.silentpulse.messenger.feature.watchsync.bolide
 
 import com.silentpulse.messenger.feature.watchsync.MemoryPreferences
+import com.silentpulse.messenger.feature.watchsync.PrivacyGate
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.WatchSyncPreferences
@@ -10,12 +11,10 @@ import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import com.silentpulse.messenger.feature.watchsync.source.PhoneChanges
 import com.silentpulse.messenger.feature.watchsync.source.PhoneChanges.Pace
 import com.silentpulse.messenger.feature.watchsync.source.PhoneContact
+import com.silentpulse.messenger.feature.watchsync.source.PhoneNotification
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.Collections
@@ -60,7 +59,9 @@ class BolideSyncTest {
     private val quick = PendingChanges.Delays(
         PendingChanges.Delay(30, 120), PendingChanges.Delay(60, 240), PendingChanges.Delay(60, 240), retryMs = 40
     )
-    private val sync = BolideSync(preferences, data, radio, changes, quick) { time.get() }
+    private val sync = newSync()
+
+    private fun newSync() = BolideSync(preferences, data, radio, changes, quick, now = time::get) { time.get() }
 
     private fun eventually(what: String, check: () -> Boolean) {
         val end = System.nanoTime() + 5_000_000_000
@@ -325,22 +326,67 @@ class BolideSyncTest {
     }
 
     @Test
-    fun `hiding text while it is read keeps it on the phone`() = runBlocking {
-        val guard = PrivacyGuard()
-        val reading = CompletableDeferred<Unit>()
-        var sent = false
-        val transfer = async {
-            try {
-                guard.run { reading.complete(Unit); delay(5_000); sent = true }
-                null
-            } catch (e: PrivacyTightened) {
-                e.kind
+    fun `a choice between two frames stops the very next one`() {
+        for ((name, choose) in listOf<Pair<String, () -> Unit>>(
+            "hide" to { preferences.hideText = true },
+            "exclude" to { preferences.excludedApps = setOf("chat") },
+            "off" to { preferences.setSends(DataKind.NOTIFICATIONS, false) }
+        )) {
+            data.notifications = listOf(PhoneNotification("1", "Chat", "Ann", "secret", 1, false))
+            val link = Link(name)
+            val next = Link("$name again")
+            link.afterFrame = { type ->
+                if (type == "notifications") {
+                    link.afterFrame = {}
+                    data.notifications = emptyList()
+                    choose() // In the middle of sending, so nothing else could stop it
+                }
             }
+            links += link
+            links += next
+            sync.start(BolideSync.Trigger.USER)
+            eventually(name) { "sync_complete" in next.sent && sync.state.value == BolideSync.State.IDLE }
+            assertEquals(listOf("hello", "hello", "notifications"), link.frames)
+            assertTrue(next.sent.contains("notifications"))
         }
-        reading.await()
-        guard.tighten(DataKind.NOTIFICATIONS)
-        assertEquals(DataKind.NOTIFICATIONS, transfer.await())
-        assertFalse(sent)
+    }
+
+    @Test
+    fun `notifications that could not be read for a moment reach the watch without another change`() {
+        val link = Link("one", live = true)
+        goLive(link)
+        data.notifications = null
+        listeners.single().onChange(DataKind.NOTIFICATIONS, Pace.SOON)
+        eventually("not read") { DataKind.NOTIFICATIONS in preferences.bolideNotSent }
+        data.notifications = listOf(PhoneNotification("1", "Chat", "Ann", "Hi", 1, false))
+        eventually("sent") { "notifications" in link.sent && preferences.bolideNotSent.isEmpty() }
+    }
+
+    @Test
+    fun `a long pause goes on after the app was restarted, but not for another watch`() {
+        preferences.bolideEnabled = true
+        preferences.watch = WatchSyncPreferences.Watch("AA:BB:CC:DD:EE:FF", "One")
+        repeat(7) { links += Link("brief", live = true, leavesAfterSync = true) }
+        sync.start(BolideSync.Trigger.USER)
+        eventually("slow") { pauses.lastOrNull() == 1_800_000L }
+        sync.stop()
+        eventually("stopped") { sync.state.value == BolideSync.State.IDLE }
+
+        time.addAndGet(300_000)
+        val restarted = newSync()
+        restarted.resumeLive()
+        eventually("goes on") { pauses.last() == 1_500_000L }
+        restarted.start(BolideSync.Trigger.APPEARED)
+        Thread.sleep(50)
+        assertEquals(1_500_000L, pauses.last())
+        restarted.stop()
+
+        preferences.watch = WatchSyncPreferences.Watch("11:22:33:44:55:66", "Two")
+        val count = pauses.size
+        links += Link("two", live = true)
+        restarted.start(BolideSync.Trigger.WAIT)
+        eventually("live") { restarted.state.value == BolideSync.State.LIVE }
+        assertEquals(count, pauses.size)
     }
 
     @Test
@@ -395,10 +441,17 @@ class BolideSyncTest {
         }
         override fun rest() = Unit
 
-        override suspend fun send(message: ByteArray) {
+        val frames: MutableList<String> = CopyOnWriteArrayList()
+        @Volatile var afterFrame: (type: String) -> Unit = {}
+
+        override suspend fun send(message: ByteArray, permit: PrivacyGate.Permit) {
             val text = String(message)
             fun field(name: String) = Regex("\"$name\":\"([^\"]*)\"").find(text)?.groupValues?.get(1)
             val type = field("type")
+            repeat(2) {
+                permit.ifValid { frames += type.orEmpty() } ?: throw permit.tightened()
+                afterFrame(type.orEmpty())
+            }
             sent += type.orEmpty()
             if (type == "sync_complete") beforeEnd.await()
             if (type == "contacts" && stopsAfterPages-- == 0) awaitCancellation()
