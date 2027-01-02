@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +31,8 @@ import java.util.UUID
 /** One Bluetooth connection to the watch's link service. Android takes one operation at a time, so this does too. */
 @SuppressLint("MissingPermission") // BolideSync checks it first.
 internal class BolideGatt(
-    private val context: Context, private val device: BluetoothDevice, private val mtuMs: Long = MTU_MS
+    private val context: Context, private val device: BluetoothDevice,
+    private val mtuMs: Long = MTU_MS, private val busyMs: Long = BUSY_MS
 ) : BolideLink {
 
     private companion object {
@@ -47,6 +49,10 @@ internal class BolideGatt(
         const val CONNECT_MS = 20_000L
         const val STEP_MS = 10_000L
         const val MTU_MS = 3_000L
+        /** For another app to finish writing. Android takes one write per device at a time, whoever it is from. */
+        const val BUSY_MS = 5_000L
+        /** Not always the same, so that two apps do not keep step. */
+        val BUSY_PAUSE_MS = 20L..50L
         /** Time for the user to confirm on both sides. */
         const val BOND_MS = 60_000L
     }
@@ -161,7 +167,7 @@ internal class BolideGatt(
             throw SyncException(SyncProblem.NO_SYNC_SERVICE, "link service not found")
         }
         gatt.setCharacteristicNotification(inlet, true)
-        step(Step.SUBSCRIBE) {
+        step(Step.SUBSCRIBE, busyMs = busyMs) {
             switch.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
             gatt.writeDescriptor(switch)
         }
@@ -192,7 +198,7 @@ internal class BolideGatt(
         val gatt = checkNotNull(gatt)
         val outlet = checkNotNull(outlet)
         for (frame in LinkFrames.split(message, minOf(mtu - WRITE_HEADER, MAX_VALUE))) {
-            step(Step.WRITE) {
+            step(Step.WRITE, busyMs = busyMs) {
                 permit.ifValid {
                     outlet.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     outlet.value = frame
@@ -209,17 +215,26 @@ internal class BolideGatt(
         gatt = null
     }
 
+    /** Calls [start] again for up to [busyMs] while Android does not accept it, and never once it has. */
     private suspend fun step(
         step: Step,
         limitMs: Long = STEP_MS,
         problem: SyncProblem = SyncProblem.INTERRUPTED,
+        busyMs: Long = 0,
         start: () -> Boolean
     ) {
         currentCoroutineContext().ensureActive()
         val waiting = Pending(step)
         pending = waiting
-        if (lost) throw SyncException(SyncProblem.INTERRUPTED, "already disconnected")
-        if (!start()) throw SyncException(problem, "$step was not accepted")
+        val since = System.nanoTime()
+        while (true) {
+            if (lost) throw SyncException(SyncProblem.INTERRUPTED, "already disconnected")
+            if (start()) break
+            if ((System.nanoTime() - since) / 1_000_000 >= busyMs) {
+                throw SyncException(problem, "$step was not accepted")
+            }
+            delay(BUSY_PAUSE_MS.random())
+        }
         val status = withTimeoutOrNull(limitMs) { waiting.status.await() }
             ?: throw SyncException(problem, "$step took too long")
         when (status) {

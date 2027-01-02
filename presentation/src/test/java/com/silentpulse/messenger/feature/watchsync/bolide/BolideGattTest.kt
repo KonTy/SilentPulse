@@ -9,8 +9,10 @@ import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import com.silentpulse.messenger.feature.watchsync.PrivacyGate
+import com.silentpulse.messenger.feature.watchsync.PrivacyTightened
 import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
+import com.silentpulse.messenger.feature.watchsync.source.DataKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -35,7 +37,13 @@ class BolideGattTest {
     private val outlet = mock(BluetoothGattCharacteristic::class.java)
     @Volatile private var onMtu: () -> Boolean = { true }
 
-    private fun gatt(mtuMs: Long): BolideGatt {
+    /** Asked at each write; false while another app writes. */
+    @Volatile private var onWrite: () -> Boolean = { true }
+    @Volatile private var onSubscribe: () -> Boolean = { true }
+    private val tried = CopyOnWriteArrayList<List<Byte>>()
+    private val accepted = CopyOnWriteArrayList<List<Byte>>()
+
+    private fun gatt(mtuMs: Long, busyMs: Long = 5_000): BolideGatt {
         val device = mock(BluetoothDevice::class.java)
         `when`(device.connectGatt(any(), anyBoolean(), any())).thenAnswer {
             callback = it.getArgument(2)
@@ -49,15 +57,21 @@ class BolideGattTest {
             true
         }
         `when`(gatt.writeDescriptor(any())).thenAnswer {
-            callback.onDescriptorWrite(gatt, it.getArgument(0), BluetoothGatt.GATT_SUCCESS)
-            true
+            onSubscribe().also { isAccepted ->
+                if (isAccepted) callback.onDescriptorWrite(gatt, it.getArgument(0), BluetoothGatt.GATT_SUCCESS)
+            }
         }
         `when`(gatt.writeCharacteristic(any())).thenAnswer {
-            callback.onCharacteristicWrite(gatt, outlet, BluetoothGatt.GATT_SUCCESS)
-            true
+            onWrite().also { isAccepted ->
+                if (isAccepted) {
+                    accepted += tried.last()
+                    callback.onCharacteristicWrite(gatt, outlet, BluetoothGatt.GATT_SUCCESS)
+                }
+            }
         }
         `when`(outlet.setValue(any(ByteArray::class.java))).thenAnswer {
             frames += it.getArgument<ByteArray>(0).size
+            tried += it.getArgument<ByteArray>(0).toList()
             true
         }
         `when`(gatt.close()).thenAnswer { log += "close"; null }
@@ -68,13 +82,101 @@ class BolideGattTest {
             if (it.getArgument<UUID>(0).toString().startsWith("0000b002")) outlet else inlet
         }
         `when`(gatt.getService(any())).thenReturn(service)
-        return BolideGatt(mock(Context::class.java), device, mtuMs)
+        return BolideGatt(mock(Context::class.java), device, mtuMs, busyMs)
     }
 
     private fun largestFrame(link: BolideGatt): Int = runBlocking {
         frames.clear()
         link.send(ByteArray(600), PrivacyGate().Access { true }.permit())
         frames.maxOrNull()!!
+    }
+
+    private fun connected(busyMs: Long = 5_000) = runBlocking {
+        onMtu = { false }
+        gatt(mtuMs = 50, busyMs = busyMs).also {
+            it.connect(patiently = false)
+            it.open()
+        }
+    }
+
+    private val message = ByteArray(100) { it.toByte() }
+    private val gate = PrivacyGate()
+    private val permit = gate.Access { true }.permit()
+
+    private fun problemOf(send: suspend () -> Unit): SyncProblem? = runBlocking {
+        try {
+            send()
+            null
+        } catch (e: SyncException) {
+            e.problem
+        }
+    }
+
+    @Test
+    fun `while another app writes each frame is tried again, in order and sent once`() = runBlocking {
+        val link = connected()
+        var tries = 0
+        onWrite = { ++tries % 3 == 0 }
+        link.send(message, permit)
+        val expected = LinkFrames.split(message, 20).map { it.toList() }
+        assertEquals(expected, accepted.toList())
+        assertEquals(expected.flatMap { frame -> List(3) { frame } }, tried.toList())
+    }
+
+    @Test
+    fun `a write that is never accepted is given up`() {
+        val link = connected(busyMs = 200)
+        onWrite = { false }
+        val start = System.nanoTime()
+        assertEquals(SyncProblem.INTERRUPTED, problemOf { link.send(message, permit) })
+        assertTrue((System.nanoTime() - start) / 1_000_000 in 200..2_000)
+        assertTrue("with pauses", tried.size in 2..11)
+        assertEquals("only the first frame", 1, tried.toSet().size)
+    }
+
+    @Test
+    fun `a frame that was accepted but failed is not sent again`() {
+        val link = connected()
+        onWrite = {
+            callback.onCharacteristicWrite(gatt, outlet, BluetoothGatt.GATT_FAILURE)
+            true
+        }
+        assertEquals(SyncProblem.INTERRUPTED, problemOf { link.send(message, permit) })
+        assertEquals(1, tried.size)
+    }
+
+    @Test
+    fun `a choice to send less while waiting stops the next try`() {
+        val link = connected()
+        onWrite = {
+            gate.tighten(DataKind.NOTIFICATIONS) {}
+            false
+        }
+        try {
+            runBlocking { link.send(message, permit) }
+            fail()
+        } catch (_: PrivacyTightened) {
+        }
+        assertEquals(1, tried.size)
+    }
+
+    @Test
+    fun `a link lost while waiting ends at once`() {
+        val link = connected()
+        onWrite = {
+            callback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+            false
+        }
+        assertEquals(SyncProblem.INTERRUPTED, problemOf { link.send(message, permit) })
+        assertEquals(1, tried.size)
+    }
+
+    @Test
+    fun `subscribing is tried again too`() {
+        var tries = 0
+        onSubscribe = { ++tries == 3 }
+        connected()
+        assertEquals(3, tries)
     }
 
     private fun answerMtu() = callback.onMtuChanged(gatt, 517, BluetoothGatt.GATT_SUCCESS)
