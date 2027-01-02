@@ -18,6 +18,8 @@ internal sealed interface WatchMessage {
         val version: Int, val name: String?, val digests: Map<String, String>, val live: Boolean
     ) : WatchMessage
     data class Ack(val of: String, val digest: String?, val ok: Boolean) : WatchMessage
+    /** A live watch goes back to syncing at times of its own and is about to disconnect. */
+    object LeavesLive : WatchMessage
 }
 
 /** The JSON of link protocol version 1. */
@@ -77,6 +79,7 @@ internal object LinkMessages {
                 digest = fields["digest"] as? String,
                 ok = fields["ok"] == true
             )
+            "watch_state" -> if (fields["live"] == false) WatchMessage.LeavesLive else null
             else -> null
         }
     }

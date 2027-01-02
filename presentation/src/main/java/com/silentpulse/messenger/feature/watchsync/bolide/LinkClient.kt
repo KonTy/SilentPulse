@@ -21,6 +21,9 @@ internal data class LinkReport(
     val watchName: String?, val sent: Set<DataKind>, val notSent: Set<DataKind>, val refused: Set<DataKind> = emptySet()
 )
 
+/** The watch does not want to stay connected any more, which is no failure. */
+internal class LeftLive : Exception()
+
 /** The phone's side of one connection. Sends only what differs from what the watch holds. */
 internal class LinkClient(
     private val channel: LinkChannel,
@@ -33,17 +36,20 @@ internal class LinkClient(
         /** From yesterday to 30 days ahead. */
         const val CALENDAR_FIRST_DAY = -1
         const val CALENDAR_DAYS = 32
+        /** What the watch said before the connection broke is here already. */
+        const val LAST_WORDS_MS = 100L
     }
 
     private val held = HashMap<String, String>()
     private val notSent = LinkedHashSet<DataKind>()
     private val refused = LinkedHashSet<DataKind>()
     private var watchName: String? = null
+    private var isLive = false
     private val postTimes = PostTimes()
 
     /**
      * Sends everything once, [first] before the rest. [onMode] is told before anything is read whether the
-     * watch will take [update]s after it.
+     * watch will take [update]s after it. From then on everything here throws [LeftLive] once it will not.
      */
     suspend fun sync(first: DataKind? = null, onMode: (isLive: Boolean) -> Unit = {}): LinkReport {
         channel.send(LinkMessages.hello(now(), zone().id))
@@ -53,25 +59,51 @@ internal class LinkClient(
         }
         held += hello.digests
         watchName = hello.name
-        onMode(hello.live)
-        val sent = send(setOfNotNull(first) + DataKind.values())
-        complete()
-        return report(sent)
+        isLive = hello.live
+        onMode(isLive)
+        return orLeftLive {
+            val sent = send(setOfNotNull(first) + DataKind.values())
+            complete()
+            report(sent)
+        }
     }
 
     /** Sends those of [kinds] that changed. Without any, the watch hears nothing. */
-    suspend fun update(kinds: Set<DataKind>): LinkReport {
+    suspend fun update(kinds: Set<DataKind>): LinkReport = orLeftLive {
         val sent = send(kinds)
         // Also after a refused set, as the watch stays busy until it hears that this is all
         if (sent.isNotEmpty() || refused.any { it in kinds }) complete()
-        return report(sent)
+        report(sent)
+    }
+
+    /** A connection that broke while sending may have left the reason for it unread. */
+    private suspend fun orLeftLive(send: suspend () -> LinkReport): LinkReport = try {
+        send()
+    } catch (e: SyncException) {
+        if (isLive) withTimeoutOrNull(LAST_WORDS_MS) {
+            try {
+                idle()
+            } catch (_: SyncException) {
+            }
+        }
+        throw e
     }
 
     private fun report(sent: Set<DataKind>) = LinkReport(watchName, sent, notSent.toSet(), refused.toSet())
 
-    /** Returns only once the connection is gone, by throwing. What the watch says in between is of no interest. */
+    /** Ends only by throwing, once the connection is gone or is not to stay. All else the watch says is skipped. */
     suspend fun idle(): Nothing {
-        while (true) channel.receive()
+        while (true) {
+            val message = channel.receive()
+            try {
+                heed(LinkMessages.parse(message))
+            } catch (_: IOException) {
+            }
+        }
+    }
+
+    private fun heed(message: WatchMessage?) {
+        if (isLive && message == WatchMessage.LeavesLive) throw LeftLive()
     }
 
     private suspend fun send(kinds: Set<DataKind>): Set<DataKind> {
@@ -124,7 +156,7 @@ internal class LinkClient(
     /** Waits for the message [pick] accepts and skips all others. */
     private suspend fun <T : Any> answer(pick: (WatchMessage) -> T?): T = withTimeoutOrNull(answerMs) {
         var found: T? = null
-        while (found == null) found = parse(channel.receive())?.let(pick)
+        while (found == null) found = parse(channel.receive())?.also(::heed)?.let(pick)
         found
     } ?: throw SyncException(SyncProblem.INTERRUPTED, "no answer from the watch")
 

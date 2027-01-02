@@ -84,6 +84,44 @@ class LinkClientTest {
             client.update(setOf(DataKind.CONTACTS)))
     }
 
+    private fun leaves(act: suspend () -> Unit): Boolean = runBlocking {
+        try {
+            act()
+            false
+        } catch (_: LeftLive) {
+            true
+        }
+    }
+
+    @Test
+    fun `only a live watch that says so leaves, and what is unknown is skipped`() = live { client ->
+        val skipped = listOf(
+            """{"type":"watch_state"}""", """{"type":"watch_state","live":true}""", """{"type":"watch_state","live":"false"}""",
+            """{"type":"other","live":false}""", "nonsense"
+        )
+        skipped.forEach { watch.say(it) }
+        watch.say("""{"type":"watch_state","live":false,"more":1}""")
+        assertTrue(leaves { client.idle() })
+        watch.live = false
+        watch.chatter = """{"type":"watch_state","live":false}"""
+        sync()
+    }
+
+    @Test
+    fun `a live watch that leaves during an update is understood`() = live { client ->
+        data.events = emptyList()
+        watch.chatter = """{"type":"watch_state","live":false}"""
+        assertTrue(leaves { client.update(setOf(DataKind.CALENDAR)) })
+    }
+
+    @Test
+    fun `also when the connection breaks before its words are read`() = live { client ->
+        data.events = emptyList()
+        watch.say("""{"type":"watch_state","live":false}""")
+        watch.breakAfter = 0
+        assertTrue(leaves { client.update(setOf(DataKind.CALENDAR)) })
+    }
+
     @Test
     fun `without live the watch is not asked for more`() = runBlocking {
         for (value in listOf(null, false, "true")) {
@@ -229,6 +267,8 @@ class LinkClientTest {
         private val answers = Channel<ByteArray>(Channel.UNLIMITED)
         private val pages = ArrayList<Map<*, *>>()
         private val json = Moshi.Builder().build().adapter(Any::class.java)
+
+        fun say(message: String) = answers.trySend(message.toByteArray())
 
         fun items(kind: String) = stored.getValue(kind).second
 

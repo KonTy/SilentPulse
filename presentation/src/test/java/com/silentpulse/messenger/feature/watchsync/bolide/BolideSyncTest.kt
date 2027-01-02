@@ -579,6 +579,49 @@ class BolideSyncTest {
         assertFalse(preferences.bolideLive)
     }
 
+    private fun endsWithoutTrace() {
+        eventually("closed") { "one close" in log && sync.state.value == BolideSync.State.IDLE }
+        Thread.sleep(50)
+        assertEquals(listOf("one connect", "one close"), log.toList())
+        assertFalse(preferences.bolideLive)
+        assertNull(preferences.bolideProblem)
+        assertTrue(listeners.isEmpty() && pauses.isEmpty())
+        eventually("asleep") { awake.get() == 0 }
+
+        links += Link("scheduled")
+        sync.start(BolideSync.Trigger.APPEARED)
+        eventually("synced") { "scheduled close" in log }
+    }
+
+    private val leaving = """{"type":"watch_state","live":false}"""
+
+    @Test
+    fun `a watch that says it leaves Instant is let go`() {
+        val link = Link("one", live = true)
+        goLive(link)
+        link.say(leaving)
+        endsWithoutTrace()
+    }
+
+    @Test
+    fun `also in the middle of an update`() {
+        val link = Link("one", live = true)
+        goLive(link)
+        data.events = events("Lunch")
+        link.afterFrame = { type -> if (type == "calendar") link.say(leaving) }
+        listeners.single().onChange(DataKind.CALENDAR, Pace.AT_ONCE)
+        endsWithoutTrace()
+    }
+
+    @Test
+    fun `also during the first sync`() {
+        val link = Link("one", live = true)
+        link.afterFrame = { type -> if (type == "calendar") link.say(leaving) }
+        links += link
+        sync.start(BolideSync.Trigger.USER)
+        endsWithoutTrace()
+    }
+
     @Test
     fun `where nobody notices the watch the connection goes on waiting`() {
         isNoticed = false
@@ -630,6 +673,7 @@ class BolideSyncTest {
         @Volatile var refuses: String? = null
         @Volatile var stopsAfterPages = Int.MAX_VALUE
 
+        fun say(message: String) = answers.trySend(message)
         fun lose() = answers.close(SyncException(SyncProblem.INTERRUPTED, "gone"))
 
         override suspend fun connect(patiently: Boolean) {

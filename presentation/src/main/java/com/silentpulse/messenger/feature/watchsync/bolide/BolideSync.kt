@@ -316,6 +316,10 @@ class BolideSync internal constructor(
             stayLive(client, pending, channel, attempt, report)
             syncedAt = null // The watch may come back at any moment.
             return elapsed() - since
+        } catch (_: LeftLive) {
+            attempt.pairing.notLive()
+            syncedAt = null // Its next sync may come at any moment.
+            return null
         } catch (e: SecurityException) { // The permission was just taken away.
             throw SyncException(SyncProblem.NO_PERMISSION, "may not connect")
         } finally {
