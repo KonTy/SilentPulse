@@ -61,9 +61,10 @@ class BolideSyncTest {
     private val quick = PendingChanges.Delays(
         PendingChanges.Delay(30, 120), PendingChanges.Delay(60, 240), PendingChanges.Delay(60, 240), retryMs = 40
     )
+    private var limits = BolideSync.Limits(waitMs = 60_000, appearMs = 50)
     private val sync = newSync()
 
-    private fun newSync() = BolideSync(preferences, data, radio, changes, quick, now = time::get) { time.get() }
+    private fun newSync() = BolideSync(preferences, data, radio, changes, quick, limits, now = time::get) { time.get() }
 
     private fun eventually(what: String, check: () -> Boolean) {
         val end = System.nanoTime() + 5_000_000_000
@@ -506,6 +507,89 @@ class BolideSyncTest {
         gate.complete(Unit)
         eventually("closed") { "one close" in log && sync.state.value == BolideSync.State.IDLE }
         assertTrue(link.frames.isEmpty())
+    }
+
+    private fun goAway(link: Link) {
+        time.addAndGet(300_000)
+        link.lose()
+    }
+
+    @Test
+    fun `a watch told to be near several times gets one connection`() {
+        val gate = CompletableDeferred<Unit>()
+        links += Link("one", gate = gate)
+        repeat(5) { sync.start(BolideSync.Trigger.APPEARED) }
+        eventually("connecting") { log.isNotEmpty() }
+        repeat(5) { sync.start(BolideSync.Trigger.APPEARED) }
+        Thread.sleep(100)
+        gate.complete(Unit)
+        eventually("synced") { "one close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(listOf("one connect", "one close"), log.toList())
+    }
+
+    @Test
+    fun `a waiting connection that succeeds is not replaced because Android tells of it`() {
+        val first = Link("one", live = true)
+        goLive(first)
+        val gate = CompletableDeferred<Unit>()
+        links += Link("two", live = true, gate = gate)
+        goAway(first)
+        eventually("waiting") { "two connect patiently" in log }
+        repeat(3) { sync.start(BolideSync.Trigger.APPEARED) }
+        gate.complete(Unit)
+        eventually("live") { sync.state.value == BolideSync.State.LIVE }
+        Thread.sleep(100)
+        assertFalse("two close" in log)
+        eventually("asleep") { awake.get() == 0 }
+    }
+
+    @Test
+    fun `a waiting connection that does not succeed is replaced once`() {
+        val first = Link("one", live = true)
+        goLive(first)
+        links += Link("away", connects = false)
+        goAway(first)
+        eventually("waiting") { "away connect" in log }
+        links += Link("scheduled")
+        repeat(3) { sync.start(BolideSync.Trigger.APPEARED) }
+        eventually("synced") { "scheduled close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertEquals(listOf("away connect", "away close", "scheduled connect", "scheduled close"), log.drop(2))
+        assertFalse(preferences.bolideLive)
+    }
+
+    @Test
+    fun `a watch that left Instant without a word costs nothing and syncs as usual when it is back`() {
+        limits = BolideSync.Limits(waitMs = 50, appearMs = 50)
+        val sync = newSync()
+        val first = Link("one", live = true)
+        links += first
+        sync.start(BolideSync.Trigger.USER)
+        eventually("live") { sync.state.value == BolideSync.State.LIVE }
+        links += Link("away", connects = false)
+        goAway(first)
+        eventually("nothing open") { "away close" in log && sync.state.value == BolideSync.State.IDLE }
+        eventually("asleep") { awake.get() == 0 }
+        assertTrue(listeners.isEmpty() && pauses.isEmpty())
+        assertTrue(preferences.bolideLive)
+        assertNull(preferences.bolideProblem)
+
+        links += Link("scheduled")
+        sync.start(BolideSync.Trigger.APPEARED)
+        eventually("synced") { "scheduled close" in log && sync.state.value == BolideSync.State.IDLE }
+        assertFalse(preferences.bolideLive)
+    }
+
+    @Test
+    fun `where nobody notices the watch the connection goes on waiting`() {
+        isNoticed = false
+        limits = BolideSync.Limits(waitMs = 50, appearMs = 50)
+        val sync = newSync()
+        links += Link("wait", connects = false)
+        sync.start(BolideSync.Trigger.WAIT)
+        Thread.sleep(200)
+        assertEquals(listOf("wait connect"), log.toList())
+        assertEquals(BolideSync.State.WAITING, sync.state.value)
+        sync.stop()
     }
 
     @Test

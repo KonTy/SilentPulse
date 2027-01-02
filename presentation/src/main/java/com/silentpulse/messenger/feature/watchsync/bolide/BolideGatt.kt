@@ -18,15 +18,20 @@ import com.silentpulse.messenger.feature.watchsync.SyncException
 import com.silentpulse.messenger.feature.watchsync.SyncProblem
 import com.silentpulse.messenger.feature.watchsync.releaseEach
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import timber.log.Timber
 import java.util.UUID
 
 /** One Bluetooth connection to the watch's link service. Android takes one operation at a time, so this does too. */
 @SuppressLint("MissingPermission") // BolideSync checks it first.
-internal class BolideGatt(private val context: Context, private val device: BluetoothDevice) : BolideLink {
+internal class BolideGatt(
+    private val context: Context, private val device: BluetoothDevice, private val mtuMs: Long = MTU_MS
+) : BolideLink {
 
     private companion object {
         val SERVICE: UUID = UUID.fromString("0000b001-0000-0000-0000-00a57e401d05")
@@ -41,6 +46,7 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         /** Shorter than Android's own 30 seconds, which end like a broken link. */
         const val CONNECT_MS = 20_000L
         const val STEP_MS = 10_000L
+        const val MTU_MS = 3_000L
         /** Time for the user to confirm on both sides. */
         const val BOND_MS = 60_000L
     }
@@ -145,7 +151,7 @@ internal class BolideGatt(private val context: Context, private val device: Blue
     override suspend fun open() {
         val gatt = checkNotNull(gatt)
         gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-        step(Step.MTU) { gatt.requestMtu(WANTED_MTU) }
+        widen(gatt)
         step(Step.DISCOVER) { gatt.discoverServices() }
         val service = gatt.getService(SERVICE)
         val inlet = service?.getCharacteristic(NOTIFY)
@@ -158,6 +164,22 @@ internal class BolideGatt(private val context: Context, private val device: Blue
         step(Step.SUBSCRIBE) {
             switch.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
             gatt.writeDescriptor(switch)
+        }
+    }
+
+    /**
+     * Asks for larger frames and goes on without them if need be. Not cancelled in between: on some phones a
+     * connection closed before the answer leaves every later request of any app on that link unanswered.
+     */
+    private suspend fun widen(gatt: BluetoothGatt) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            try {
+                step(Step.MTU, mtuMs) { gatt.requestMtu(WANTED_MTU) }
+            } catch (e: SyncException) {
+                if (lost) throw e
+                Timber.w("watch sync: ${e.message}, small frames")
+            }
         }
     }
 

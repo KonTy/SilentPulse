@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,7 @@ class BolideSync internal constructor(
     private val radio: BolideRadio,
     private val changes: PhoneChanges,
     private val delays: PendingChanges.Delays = PendingChanges.Delays(),
+    private val limits: Limits = Limits(),
     private val now: () -> Long = System::currentTimeMillis,
     private val elapsed: () -> Long
 ) {
@@ -53,6 +55,13 @@ class BolideSync internal constructor(
     ) : this(
         preferences, data.create(SelectedPhoneData.Limits.BOLIDE),
         AndroidBolideRadio(context, bluetooth, preferences, presence), changes, elapsed = SystemClock::elapsedRealtime
+    )
+
+    internal class Limits(
+        /** Where Android tells when the watch is near, a watch away for longer needs no open connection. */
+        val waitMs: Long = 10 * 60_000L,
+        /** For a waiting connection to succeed by itself once the watch is near. */
+        val appearMs: Long = 3_000L
     )
 
     enum class State {
@@ -92,6 +101,7 @@ class BolideSync internal constructor(
         val reconnects = Reconnects(pairing, now)
         lateinit var job: Job
         @Volatile var isPausing = false
+        var hasAppeared = false
         /** The watch came back from being away, perhaps for a short while and on a schedule by now. */
         var isNewPresence = false
     }
@@ -120,9 +130,35 @@ class BolideSync internal constructor(
         current?.takeIf { it.job.isActive }?.let { running ->
             if (!running.isWaiting || trigger == Trigger.WAIT) return
             val isSamePresence = !wasGone && !running.reconnects.allowsAppearance
-            if (trigger == Trigger.APPEARED && running.isPausing && isSamePresence) return
+            if (trigger == Trigger.APPEARED) {
+                if (running.isPausing && isSamePresence) return
+                if (!running.isPausing) return hurry(running)
+            }
             running.job.cancel()
         }
+        begin(trigger, wasGone)
+    }
+
+    /**
+     * Android tells several times that a watch is near, also because the waiting connection just succeeded.
+     * So that one is replaced only if it has not by then.
+     */
+    private fun hurry(waiting: Attempt) {
+        if (waiting.hasAppeared) return
+        waiting.hasAppeared = true
+        val awake = radio.keepAwake(limits.appearMs + RETRY_MS)
+        scope.launch {
+            delay(limits.appearMs)
+            synchronized(this@BolideSync) {
+                if (current === waiting && waiting.isWaiting && waiting.job.isActive) {
+                    waiting.job.cancel()
+                    begin(Trigger.APPEARED, wasGone = true)
+                }
+            }
+        }.invokeOnCompletion { awake.close() }
+    }
+
+    private fun begin(trigger: Trigger, wasGone: Boolean) {
         val attempt = Attempt(preferences.bolidePairing, isWaiting = trigger == Trigger.WAIT)
         attempt.isNewPresence = trigger == Trigger.APPEARED && (wasGone || attempt.reconnects.allowsAppearance)
         if (trigger == Trigger.USER) attempt.reconnects.reset()
@@ -205,7 +241,7 @@ class BolideSync internal constructor(
         0
     }
 
-    /** How long the watch stayed connected after the sync, or null if it did not ask for that. */
+    /** How long the watch stayed connected after the sync, or null if it did not ask for that or stayed away. */
     private suspend fun syncWithRetries(trigger: Trigger, attempt: Attempt, attempts: Int): Long? {
         var patiently = trigger == Trigger.WAIT
         var first: DataKind? = null
@@ -251,7 +287,8 @@ class BolideSync internal constructor(
         val channel = PermittedChannel(link, attempt.pairing.access)
         var observing: AutoCloseable? = null
         try {
-            link.connect(patiently)
+            val waitMs = if (patiently && radio.noticesWatch) limits.waitMs else Long.MAX_VALUE
+            withTimeoutOrNull(waitMs) { link.connect(patiently) } ?: return null
             goneAt = null
             attempt.isWaiting = false
             if (awake == null) awake = radio.keepAwake(SESSION_MS)
